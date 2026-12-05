@@ -26,3 +26,16 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run app:build
+
+  bootstrap-miner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node --test tools/bootstrap-miner/test.mjs
+      - run: node tools/bootstrap-miner/verify-engine.cjs
+      - run: npm ci --prefix tools/bootstrap-miner/settlement --ignore-scripts --no-audit
+      - run: npm test --prefix tools/bootstrap-miner/settlement
+      - run: python3 -m unittest discover -s tools/bootstrap-miner/host -p 'test_*.py'
