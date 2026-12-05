@@ -1,5 +1,8 @@
 # Public-service security baseline — November 18, 2026
 
+> Moved from [anthony-firn/evolvetech.dev](https://github.com/anthony-firn/evolvetech.dev) on December 5, 2026.
+> `tools/build_legal.py`, `tools/test_legal.py` and `tools/check_site.py` named below are in that repository.
+
 This release makes improvements that require no business registration, account
 registration, agent filing or contact with an organization. It does not make
 applicable law disappear before the first donation, and it is not a legal or

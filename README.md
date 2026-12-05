@@ -301,10 +301,12 @@ Store releases need signing keys and developer accounts, which aren't part of th
 | `src/defaults.ts` | Default relays, index publisher, development address and gateway |
 | `app/` | The React app, its on-device model worker, and the Capacitor iOS and Android projects |
 | `gateway/` | The gateway as one bundled module for edge platforms |
-| `tools/` | Dev relay (with simple NIP-50 search) and the CPI publisher |
+| `tools/` | Dev relay (with simple NIP-50 search), the CPI publisher, and in `tools/bootstrap-miner/` the operator-only miner and Nano settlement utility that fund the development wallet |
 | `e2e/` | End-to-end tests, their test fixtures and tiny generated test media, and the demo-video recorder (real posts only) |
 | `docs/protocol.md` | Event formats and verification rules |
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE), except `tools/bootstrap-miner/settlement/`, which is GPL-3.0-or-later
+([its LICENSE](tools/bootstrap-miner/settlement/LICENSE)). Vendored and adapted third-party code in
+`tools/bootstrap-miner/` keeps its own licenses; see its `SOURCE.json` and `vendor/`.
