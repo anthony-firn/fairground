@@ -1,9 +1,9 @@
 #!/bin/sh
 set -e
 systemctl --user start evolve-bootstrap-server.service
-/home/anthony/miniconda3/bin/python - <<'PY'
-import sys,urllib.request,json,time
-sys.path.insert(0,'/home/anthony/.local/share/evolve-bootstrap')
+python3 - <<'PY'
+import os,sys,urllib.request,json,time
+sys.path.insert(0,os.path.expanduser('~/.local/share/evolve-bootstrap'))
 from watch import reached, ongoing
 for attempt in range(20):
     try:
@@ -18,7 +18,7 @@ reason=reached(v)
 if reason:raise SystemExit(reason)
 if not ongoing() and not v['pool'].get('enabled'):raise SystemExit('Pool ALGO payouts are disabled.')
 PY
-if [ -f /home/anthony/.local/share/evolve-bootstrap/settlement/activation.json ]; then
+if [ -f "$HOME/.local/share/evolve-bootstrap/settlement/activation.json" ]; then
     systemctl --user start evolve-bootstrap-watch.service evolve-bootstrap-settlement.service
 else
     systemctl --user start evolve-bootstrap-watch.service evolve-bootstrap-cpu.service evolve-bootstrap-gpu.service
