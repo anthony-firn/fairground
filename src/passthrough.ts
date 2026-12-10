@@ -60,8 +60,20 @@ async function priceOf(total: bigint, n: Network) {
   return { quote: q.quote, need: needOf(q.quote) };
 }
 
-/** Micro-dollars of ALGO `algo` above what paying `total` needs (zero if none), at the current price. */
-const extraAbove = (total: bigint, algo: bigint, p: { quote: bigint; need: bigint }) => (algo > p.need ? ((algo - p.need) * total) / p.quote : 0n);
+/** Micro-dollars this wallet holds above what finishing `total` needs: USDC beyond the buffer, plus ALGO beyond what the rest of the payment costs. */
+async function extraHeld(total: bigint, state: { algo: bigint; usdc: bigint }, n: Network): Promise<bigint> {
+  const remaining = total > state.usdc ? total - state.usdc : 0n;
+  const buffer = (total * BUFFER_BPS) / 10_000n;
+  const over = state.usdc - total;
+  let extra = over > buffer ? over - buffer : 0n;
+  if (state.algo > PASS_THROUGH_RESERVE) {
+    const basis = remaining || total;
+    const p = await priceOf(basis, n);
+    const need = remaining ? p.need : PASS_THROUGH_RESERVE + 1_000n;
+    if (state.algo > need) extra += ((state.algo - need) * basis) / p.quote;
+  }
+  return extra;
+}
 
 /** What the payer is told before sending anything: the ALGO to send and the estimated extra, in micro-dollars, that goes to the recipient. */
 export async function estimateExtra(total: bigint, n: Network = {}): Promise<{ need: bigint; extra: bigint }> {
@@ -88,10 +100,8 @@ export interface PassThroughOptions extends Network {
   onSetUp?: () => void;
   /** Donations: if prices moved, pay what arrived, split in the same proportions. */
   flexible?: boolean;
-  /** The payer agreed to give the extra to the first recipient. */
-  acceptExtra?: boolean;
-  /** Overrides NO_BALANCE_CEILING (tests only). */
-  ceiling?: bigint;
+  /** The extra, in micro-dollars, the payer agreed to give the first recipient. More than this arriving asks again. */
+  acceptedExtra?: bigint;
 }
 
 /**
@@ -103,8 +113,7 @@ export async function passThrough(keys: WalletKeys, requests: PaymentRequest[], 
   if (requests.some((r) => r.to === keys.address || r.amount <= 0n)) throw new Error('That isn’t a payment this wallet can make.');
   const { algod, fetch: f } = resolve(o);
   const total = requests.reduce((n, r) => n + r.amount, 0n);
-  const ceiling = o.ceiling ?? NO_BALANCE_CEILING;
-  if (total > ceiling) throw new Error(`Payments without a balance are limited to $${ceiling / 1_000_000n} each in this early release. Pay from a wallet holding USDC instead.`);
+  if (total > NO_BALANCE_CEILING) throw new Error(`Payments without a balance are limited to $${NO_BALANCE_CEILING / 1_000_000n} each in this early release. Pay from a wallet holding USDC instead.`);
   let state = await walletState(keys.address, algod, f);
   if (state.active && !o.ownsHolding) throw new Error('This wallet holds a balance, so pay from it instead.');
   if (!state.active) {
@@ -113,10 +122,14 @@ export async function passThrough(keys: WalletKeys, requests: PaymentRequest[], 
     o.onSetUp?.();
     state = await walletState(keys.address, algod, f);
   }
-  if (!o.acceptExtra) {
-    // Ask before an unexpectedly large amount goes to the recipient, whether it is still ALGO or already converted.
-    const extra = state.usdc >= total ? state.usdc - total : state.algo > PASS_THROUGH_RESERVE ? extraAbove(total, state.algo, await priceOf(total, o)) : 0n;
-    if (extraNeedsAsking(extra, total)) return { status: 'extra', extra, to: requests[0].to };
+  {
+    // Ask before an unexpectedly large amount goes to the recipient: dollars already converted and ALGO still to convert
+    // are counted together against what is still owed.
+    const extra = await extraHeld(total, state, o);
+    const agreed = o.acceptedExtra ?? 0n;
+    if (extraNeedsAsking(extra > agreed ? extra - agreed : 0n, total)) return { status: 'extra', extra, to: requests[0].to };
+    // An accepted extra never lifts the per-payment ceiling.
+    if (extraNeedsAsking(extra, total) && total + extra > NO_BALANCE_CEILING) throw new Error(`With the extra, this would be over the $${NO_BALANCE_CEILING / 1_000_000n} limit for payments without a balance in this early release. Keep the extra as your balance instead.`);
   }
   const spare = state.algo - PASS_THROUGH_RESERVE;
   if (state.usdc < total && spare >= 100_000n) {

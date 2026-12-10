@@ -175,7 +175,7 @@ export function PassThroughPay({ title, requests, flexible, payee: payeeProp, on
       <input type="text" readOnly value={wallet.address} className="mono" aria-label="Your Fairground address" onFocus={(e) => e.currentTarget.select()} />
       <button type="button" className="btn small" onClick={copy}>Copy address</button>
       {qr && <img className="qr" src={qr} alt="QR code to send ALGO to your Fairground address" />}
-      <span className="tiny muted">Anything above what the payment needs, about {pending?.extra ? usd(BigInt(pending.extra)) : 'a few cents to a dollar'}, goes to {payee} with it. Only send what you are shown.</span>
+      <span className="tiny muted">Anything above what the payment needs, about {pending?.extra ? usd(BigInt(pending.extra)) : '3% of the payment plus about 0.24 ALGO'}, goes to {payee} with it. Only send what you are shown.</span>
     </div>
   );
 
@@ -198,8 +198,8 @@ export function PassThroughPay({ title, requests, flexible, payee: payeeProp, on
         <p className="small">No balance needed. You send just enough ALGO to a wallet on this device. That wallet converts the ALGO and pays directly, then closes. Nobody else, including the people who make Fairground, can move it.</p>
         {overCeiling ? <p className="card small warn">Payments without a balance are limited to {usd(NO_BALANCE_CEILING)} each in this early release. This one is {usd(total)}. Pay from a wallet holding USDC instead.</p> : <>
           <div className="card small stack" style={{ gap: 4 }} data-testid="extra-notice">
-            <span>You will send about <strong>{estimate && estimate !== 'unavailable' ? `${algo(estimate.need)} ALGO` : 'a little more ALGO than the payment'}</strong>. The estimated extra is <strong>{estimate && estimate !== 'unavailable' ? usd(estimate.extra) : 'a few cents to a dollar'}</strong>, and it goes to <strong>{payee}</strong> along with the payment.</span>
-            <span className="tiny muted">It covers price moves and the wallet’s own minimum. If much more than that arrives, you will be asked before anything is paid.</span>
+            <span>You will send about <strong>{estimate && estimate !== 'unavailable' ? `${algo(estimate.need)} ALGO` : 'a little more ALGO than the payment'}</strong>. The estimated extra is <strong>{estimate && estimate !== 'unavailable' ? usd(estimate.extra) : 'about 3% of the payment plus about 0.24 ALGO'}</strong>, and it goes to <strong>{payee}</strong> along with the payment.</span>
+            <span className="tiny muted">It covers price moves and the wallet's own minimum. If much more than that arrives, you will be asked before anything is paid.</span>
           </div>
           <p className="tiny muted">Limit: {usd(NO_BALANCE_CEILING)} per payment without a balance (early release).</p>
         </>}
@@ -220,7 +220,7 @@ export function PassThroughPay({ title, requests, flexible, payee: payeeProp, on
         </div>}
         {!working && result?.status === 'extra' && <div className="card stack" data-testid="extra-ask">
           <span className="small">More ALGO arrived than this payment needs: about {usd(result.extra)} extra. Nothing has been paid yet. Pay now and give the extra to {payee}, or keep it as your own balance.</span>
-          <button type="button" className="btn primary" onClick={() => { savePassThrough(account, { ...pending, extraOk: true }); void finish(); }}>Pay, and give {usd(result.extra)} extra to {payee}</button>
+          <button type="button" className="btn primary" onClick={() => { savePassThrough(account, { ...pending, extraOk: result.extra.toString() }); void finish(); }}>Pay, and give {usd(result.extra)} extra to {payee}</button>
           <button type="button" className="btn" onClick={() => stop(true)}>Keep the extra as my balance</button>
         </div>}
         {!working && result?.status !== 'short' && result?.status !== 'paid' && result?.status !== 'extra' && <>

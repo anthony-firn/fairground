@@ -188,7 +188,7 @@ export async function finishPassThrough(account: Account, requests: PaymentReque
     }
     const earlier = await paidAlready(keys.address, requestsOf(pending), pending.created - 60, algorandUsdc).catch(() => undefined);
     const result = earlier ? { status: 'paid' as const, transfers: earlier } : await passThrough(keys, requestsOf(pending), {
-      ownsHolding: !!pending.ownsHolding, flexible: pending.flexible, acceptExtra: !!pending.extraOk,
+      ownsHolding: !!pending.ownsHolding, flexible: pending.flexible, acceptedExtra: BigInt(pending.extraOk ?? '0'),
       onSetUp: () => savePassThrough(account, { ...pending, ownsHolding: true }),
     });
     if (result.status === 'paid') savePassThrough(account, null);

@@ -23,6 +23,8 @@ interface Props {
   onClose: () => void;
   /** Open on paying from another Algorand wallet. */
   external?: boolean;
+  /** Who receives anything above the payment when paying without a balance; defaults to the title. */
+  payee?: string;
 }
 
 export function PayDialog(props: Props) {
@@ -30,7 +32,7 @@ export function PayDialog(props: Props) {
   return <Payment key={`${props.request.to}:${props.request.memo}:${props.request.amount}`} {...props} />;
 }
 
-function Payment({ title, description, request, onPaid, onClose, external: startExternal }: Props) {
+function Payment({ title, payee, description, request, onPaid, onClose, external: startExternal }: Props) {
   const { account, toast } = useApp();
   const wallet = useWallet(account);
   const link = algorandUsdc.paymentLink(request);
@@ -112,7 +114,7 @@ function Payment({ title, description, request, onPaid, onClose, external: start
     catch { toast('Select the value and copy it.'); }
   };
 
-  if (passing) return <PassThroughPay title={title} requests={[request]} onPaid={(t) => finish(t[0])} onOtherWallet={() => (setPassing(false), setExternal(true))} onClose={() => setPassing(false)} />;
+  if (passing) return <PassThroughPay title={title} payee={payee ?? title} requests={[request]} onPaid={(t) => finish(t[0])} onOtherWallet={() => (setPassing(false), setExternal(true))} onClose={() => setPassing(false)} />;
   if (funding) return <CryptoFundingSheet onClose={() => setFunding(false)} />;
   if (adding) return <RampSheet side="BUY" initial={formatUsd(request.amount - balance + 1_000_000n)} onClose={() => setAdding(false)} />;
   return (

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import algosdk from 'algosdk';
 import { generateSecretKey } from 'nostr-tools/pure';
 import { createGateway } from '../src/gateway.ts';
-import { algoToBuy, estimateExtra, extraNeedsAsking, NO_BALANCE_CEILING, passThrough } from '../src/passthrough.ts';
+import { algoToBuy, estimateExtra, extraNeedsAsking, NO_BALANCE_CEILING, PASS_THROUGH_RESERVE, passThrough } from '../src/passthrough.ts';
 import { walletKeys } from '../src/wallet.ts';
 import { paymentsEnabled } from '../gateway/meld-config.ts';
 import { ALGOD, createFakeChain, createFakeRouter } from './fakechain.ts';
@@ -57,16 +57,65 @@ test('more than 10% or $1 extra pauses and asks; nothing is converted or paid un
   const requests = [{ to: dev, amount: 2_000_000n, memo: 'fairground:development' }, { to: relay, amount: 2_000_000n, memo: 'fairground:relay:wss://r.test' }];
   const need = await algoToBuy(4_000_000n, net);
   chain.fund(payer.address, need + 20_000_000n); // $2 more than needed: an exchange minimum, say.
-  const held = chain.accounts.get(payer.address)!.algo;
+  const before = chain.accounts.get(payer.address)!.algo;
   const ask = await passThrough(payer, requests, { ...net, ownsHolding: false });
   assert.equal(ask.status, 'extra');
-  assert.ok(ask.status === 'extra' && ask.to === dev && ask.extra > 1_900_000n && ask.extra < 2_100_000n, JSON.stringify(ask, (_, v) => (typeof v === 'bigint' ? String(v) : v)));
+  if (ask.status !== 'extra') return;
+  assert.equal(ask.to, dev);
+  assert.ok(ask.extra > 1_900_000n && ask.extra < 2_100_000n, `extra ${ask.extra}`);
   assert.equal(chain.accounts.get(dev)!.usdc, 0n, 'nothing paid');
-  assert.ok(chain.accounts.get(payer.address)!.algo <= held, 'and the wallet is not closed');
-  // Agreeing pays it, with the extra to the first recipient as before.
-  const done = await passThrough(payer, requests, { ...net, ownsHolding: true, acceptExtra: true });
+  assert.equal(chain.accounts.get(relay)!.usdc, 0n, 'nothing paid');
+  const after = chain.accounts.get(payer.address)!;
+  assert.ok(after.algo >= before - 2_000n && !after.usdc, 'not converted, not closed: only the set-up fee was spent');
+  // Agreeing to that amount pays it, with the extra to the first recipient as before.
+  const done = await passThrough(payer, requests, { ...net, ownsHolding: true, acceptedExtra: ask.extra });
   assert.equal(done.status, 'paid');
   assert.ok(chain.accounts.get(dev)!.usdc! > 3_500_000n);
+});
+
+test('spare ALGO sent after a short conversion is counted with the USDC already held', async () => {
+  for (const [owed, usdc, algoSent] of [[5_000_000n, 4_500_000n, 40_000_000n], [100_000_000n, 97_000_000n, 500_000_000n]] as const) {
+    const { chain, net, payer, recipient } = setup();
+    const to = recipient();
+    chain.fund(payer.address, PASS_THROUGH_RESERVE + algoSent, usdc);
+    const r = await passThrough(payer, [{ to, amount: owed, memo: 'fairground:support:x' }], { ...net, ownsHolding: true });
+    assert.equal(r.status, 'extra', `owed ${owed}`);
+    assert.equal(chain.accounts.get(to)!.usdc, 0n, 'nothing paid');
+  }
+});
+
+test('retrying after the conversion does not ask about the expected buffer', async () => {
+  const { chain, net, payer, recipient } = setup();
+  const to = recipient();
+  chain.fund(payer.address, PASS_THROUGH_RESERVE, 103_000_000n); // $100 plus the usual 3%.
+  const r = await passThrough(payer, [{ to, amount: 100_000_000n, memo: 'fairground:support:x' }], { ...net, ownsHolding: true });
+  assert.equal(r.status, 'paid');
+});
+
+test('an agreed extra is an amount: more arriving afterwards asks again', async () => {
+  const { chain, net, payer, recipient } = setup();
+  const to = recipient();
+  const request = { to, amount: 5_000_000n, memo: 'm' };
+  chain.fund(payer.address, (await algoToBuy(5_000_000n, net)) + 20_000_000n);
+  const ask = await passThrough(payer, [request], { ...net, ownsHolding: false });
+  assert.equal(ask.status, 'extra');
+  const agreed = ask.status === 'extra' ? ask.extra : 0n;
+  chain.fund(payer.address, 100_000_000n); // $10 more arrives before the retry.
+  const again = await passThrough(payer, [request], { ...net, ownsHolding: true, acceptedExtra: agreed });
+  assert.equal(again.status, 'extra');
+  assert.equal(chain.accounts.get(to)!.usdc, 0n);
+});
+
+test('an accepted extra cannot take a payment over the $250 ceiling', async () => {
+  const { chain, net, payer, recipient } = setup();
+  const to = recipient();
+  chain.fund(payer.address, (await algoToBuy(200_000_000n, net)) + 5_000_000_000n); // $500 extra.
+  const request = { to, amount: 200_000_000n, memo: 'm' };
+  const ask = await passThrough(payer, [request], { ...net, ownsHolding: false });
+  assert.equal(ask.status, 'extra');
+  const agreed = ask.status === 'extra' ? ask.extra : 0n;
+  await assert.rejects(passThrough(payer, [request], { ...net, ownsHolding: true, acceptedExtra: agreed }), /over the \$250 limit/);
+  assert.equal(chain.accounts.get(to)!.usdc, 0n);
 });
 
 test('a usual extra (within 10% and $1) is paid without asking', async () => {

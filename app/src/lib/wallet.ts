@@ -145,8 +145,8 @@ export interface PendingPassThrough {
   payee?: string;
   /** The estimated extra in micro-dollars, shown before sending. */
   extra?: string;
-  /** The payer agreed to give an unusually large extra to the payee. */
-  extraOk?: boolean;
+  /** The extra (micro-dollars) the payer agreed to give the payee; more than this asks again. */
+  extraOk?: string;
   created: number;
 }
 const passKey = (account: Account) => `pass-through-${account.pubkey}`;
