@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import algosdk from 'algosdk';
 import { generateSecretKey } from 'nostr-tools/pure';
 import { createGateway } from '../src/gateway.ts';
-import { algoToBuy, estimateExtra, extraNeedsAsking, NO_BALANCE_CEILING, PASS_THROUGH_RESERVE, passThrough } from '../src/passthrough.ts';
+import { algoToBuy, estimateExtra, extraNeedsAsking, extraOverCeiling, NO_BALANCE_CEILING, PASS_THROUGH_RESERVE, passThrough } from '../src/passthrough.ts';
 import { walletKeys } from '../src/wallet.ts';
 import { paymentsEnabled } from '../gateway/meld-config.ts';
 import { ALGOD, createFakeChain, createFakeRouter } from './fakechain.ts';
@@ -132,6 +132,14 @@ test('a payment over the per-payment ceiling is refused, and the ceiling is $250
   const ui = read('app/src/components/PassThroughPay.tsx');
   assert.match(ui, /Limit: \{usd\(NO_BALANCE_CEILING\)\} per payment/);
   assert.match(read('app/src/lib/walletActions.ts'), /total > NO_BALANCE_CEILING/);
+});
+
+test('an extra that would pass the ceiling hides "Pay, and give" and says why', () => {
+  assert.equal(extraOverCeiling(5_000_000n, 248_000_000n), true);
+  assert.equal(extraOverCeiling(1_000_000n, 248_000_000n), false); // within the usual extra: no asking, under the ceiling
+  assert.equal(extraOverCeiling(20_000_000n, 100_000_000n), false); // asks, but stays under the ceiling
+  const ui = read('app/src/components/PassThroughPay.tsx');
+  assert.match(ui, /extraOverCeiling\(result\.extra, total\)\s*\? <p[^>]*data-testid="extra-over-limit"[^]*?: <button[^]*?>Pay, and give/);
 });
 
 test('card checkout is off by default, in code and in the example config', async () => {

@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import QRCode from 'qrcode';
-import { NO_BALANCE_CEILING, type PassThrough } from '@core/passthrough.ts';
+import { extraOverCeiling, NO_BALANCE_CEILING, type PassThrough } from '@core/passthrough.ts';
 import type { PaymentRequest, Transfer } from '@core/rails/rail.ts';
 import { useApp } from '../context.ts';
 import { usd } from '../lib/format.ts';
@@ -220,7 +220,9 @@ export function PassThroughPay({ title, requests, flexible, payee: payeeProp, on
         </div>}
         {!working && result?.status === 'extra' && <div className="card stack" data-testid="extra-ask">
           <span className="small">More ALGO arrived than this payment needs: about {usd(result.extra)} extra. Nothing has been paid yet. Pay now and give the extra to {payee}, or keep it as your own balance.</span>
-          <button type="button" className="btn primary" onClick={() => { savePassThrough(account, { ...pending, extraOk: result.extra.toString() }); void finish(); }}>Pay, and give {usd(result.extra)} extra to {payee}</button>
+          {extraOverCeiling(result.extra, total)
+            ? <p className="small warn" data-testid="extra-over-limit">With the extra, this would be over the {usd(NO_BALANCE_CEILING)} limit for payments without a balance in this early release, so it can't be paid this way. Keep the extra as your balance instead.</p>
+            : <button type="button" className="btn primary" onClick={() => { savePassThrough(account, { ...pending, extraOk: result.extra.toString() }); void finish(); }}>Pay, and give {usd(result.extra)} extra to {payee}</button>}
           <button type="button" className="btn" onClick={() => stop(true)}>Keep the extra as my balance</button>
         </div>}
         {!working && result?.status !== 'short' && result?.status !== 'paid' && result?.status !== 'extra' && <>
