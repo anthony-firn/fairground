@@ -141,6 +141,12 @@ export interface PendingPassThrough {
   via: 'card' | 'transfer';
   /** Set once this payment has set the wallet up to hold USDC: everything in it is then this payment's. */
   ownsHolding?: boolean;
+  /** Who receives anything above the payment, by name, shown before and while waiting. */
+  payee?: string;
+  /** The estimated extra in micro-dollars, shown before sending. */
+  extra?: string;
+  /** The extra (micro-dollars) the payer agreed to give the payee; more than this asks again. */
+  extraOk?: string;
   created: number;
 }
 const passKey = (account: Account) => `pass-through-${account.pubkey}`;

@@ -1,6 +1,9 @@
 /** Server-only configuration shared by the production service and local sandbox preview. */
 import type { RampOptions } from '../src/ramp.ts';
 
+/** Card checkout is on only when PAYMENTS_ENABLED is exactly "true". Anything else, including unset, keeps it off. */
+export const paymentsEnabled = (settings: Record<string, string | undefined>): boolean => settings.PAYMENTS_ENABLED === 'true';
+
 export function meldOptions(settings: Record<string, string | undefined>, environment: 'sandbox' | 'production'): RampOptions {
   const required = (name: string) => {
     const value = settings[name]?.trim();

@@ -83,6 +83,14 @@ async function person(): Promise<{ page: Page; ctx: BrowserContext; pubkey: stri
 }
 const go = (page: Page, hash: string) => page.evaluate((h) => (location.hash = h), hash);
 const shot = async (page: Page, name: string) => shots && page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
+/** Both widths people use: desktop and phone. */
+const shots2 = async (page: Page, name: string) => {
+  await shot(page, name);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await shot(page, `${name}-mobile`);
+  await page.setViewportSize({ width: 1280, height: 900 });
+};
 const usdcOf = (addr: string) => chain.accounts.get(addr)?.usdc ?? null;
 
 try {
@@ -329,6 +337,7 @@ try {
   await newcomer.page.getByRole('button', { name: /Support with \$5\.00 this month/ }).click();
   await newcomer.page.getByRole('button', { name: 'Pay $5.00 without a balance', exact: true }).click();
   await newcomer.page.getByRole('button', { name: 'Pay by card with Meld', exact: true }).waitFor();
+  await newcomer.page.getByTestId('extra-notice').waitFor();
   await newcomer.page.waitForTimeout(400);
   await shot(newcomer.page, 'pay-without-balance');
   await newcomer.page.setViewportSize({ width: 390, height: 844 });
@@ -340,6 +349,11 @@ try {
   const newcomerWallet = String(purchase.walletAddress);
   const creatorBefore = usdcOf(creatorWallet)!;
   chain.fund(newcomerWallet, delivered(purchase));
+  // The card purchase came in about 19% over what the payment needs, so it pauses and asks before paying the extra on.
+  await newcomer.page.getByTestId('extra-ask').waitFor({ timeout: 30000 });
+  assert.equal(usdcOf(creatorWallet)!, creatorBefore, 'nothing is paid until the payer agrees');
+  await shots2(newcomer.page, 'extra-ask');
+  await newcomer.page.getByRole('button', { name: /^Pay, and give \$[\d.]+ extra to this creator$/ }).click();
   await newcomer.page.getByText('Thank you for supporting them.').waitFor({ timeout: 30000 });
   const viaCard = chain.txns.find((t) => t.sender === newcomerWallet && t.receiver === creatorWallet && t.type === 'axfer' && t.amount === 5_000_000n)!;
   assert.equal(new TextDecoder().decode(viaCard.note), `fairground:support:${creator.pubkey}`);
@@ -354,11 +368,16 @@ try {
   await newcomer.page.getByText('donation-relay.test', { exact: true }).waitFor({ timeout: 15000 });
   await newcomer.page.getByRole('button', { name: 'Donate $5.00 · 2 payments', exact: true }).click();
   await newcomer.page.getByRole('dialog', { name: 'Donate to 2 recipients', exact: true }).waitFor();
+  await newcomer.page.getByTestId('extra-notice').waitFor();
+  await shots2(newcomer.page, 'donation-before-sending');
   const purchases = meld.sessions.size;
   const donation = await payByCard(newcomer.page);
   assert.equal(meld.sessions.size, purchases + 1, 'one purchase pays both');
   assert.equal(donation.walletAddress, newcomerWallet);
   chain.fund(newcomerWallet, delivered(donation));
+  await newcomer.page.getByTestId('extra-ask').waitFor({ timeout: 30000 });
+  await shots2(newcomer.page, 'donation-extra-ask');
+  await newcomer.page.getByRole('button', { name: /^Pay, and give \$[\d.]+ extra to Anthony Firn \(Fairground development\)$/ }).click();
   await newcomer.page.getByText('Thank you. Your donation went straight to them.', { exact: false }).waitFor({ timeout: 30000 });
   assert.equal(usdcOf(relayAddress), 5_000_000n, 'the relay got exactly its share');
   assert.ok(usdcOf(DEVELOPMENT_ADDRESS!)! >= 10_000_000n);

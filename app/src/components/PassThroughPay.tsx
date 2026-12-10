@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import QRCode from 'qrcode';
-import type { PassThrough } from '@core/passthrough.ts';
+import { NO_BALANCE_CEILING, type PassThrough } from '@core/passthrough.ts';
 import type { PaymentRequest, Transfer } from '@core/rails/rail.ts';
 import { useApp } from '../context.ts';
 import { usd } from '../lib/format.ts';
@@ -75,13 +75,15 @@ interface Props {
   requests: PaymentRequest[];
   /** Donations: if prices move during checkout, pay what arrived, split the same way. */
   flexible?: boolean;
+  /** Who receives anything above the payment: the first recipient, by name. Shown before anything is sent. */
+  payee?: string;
   /** Pay from Pera or another Algorand wallet holding USDC instead. */
   onOtherWallet?: () => void;
   onPaid: (transfers: Transfer[]) => void;
   onClose: () => void;
 }
 
-export function PassThroughPay({ title, requests, flexible, onOtherWallet, onPaid, onClose }: Props) {
+export function PassThroughPay({ title, requests, flexible, payee: payeeProp, onOtherWallet, onPaid, onClose }: Props) {
   const { account, toast } = useApp();
   // Read from storage each render: the wallet re-renders this whenever the saved payment changes.
   const saved = pendingPassThrough(account);
@@ -98,6 +100,15 @@ export function PassThroughPay({ title, requests, flexible, onOtherWallet, onPai
     onPaid(transfers);
   });
   const total = requests.reduce((n, r) => n + r.amount, 0n);
+  const payee = pending?.payee ?? payeeProp ?? 'the recipient';
+  const overCeiling = total > NO_BALANCE_CEILING;
+  const [estimate, setEstimate] = useState<{ need: bigint; extra: bigint } | 'unavailable'>();
+  useEffect(() => {
+    if (pending || other || overCeiling) return;
+    let stopped = false;
+    actions().then((a) => a.estimatePassThrough(total)).then((e) => { if (!stopped) setEstimate(e); }, () => { if (!stopped) setEstimate('unavailable'); });
+    return () => { stopped = true; };
+  }, [pending?.created, !!other, total.toString()]);
   const card = !!wallet.config?.ramp;
   const arrived = wallet.state?.algo ?? 0n;
   const need = pending ? BigInt(pending.need) : 0n;
@@ -121,7 +132,7 @@ export function PassThroughPay({ title, requests, flexible, onOtherWallet, onPai
     let started: PendingPassThrough | undefined;
     try {
       const a = await actions();
-      started = await a.startPassThrough(account, title, requests, via, flexible);
+      started = await a.startPassThrough(account, title, requests, via, flexible, payee);
       if (via === 'card') {
         const url = await a.passThroughCheckout(account, `US-${subdivision}`);
         if (win) win.location.href = url;
@@ -164,7 +175,7 @@ export function PassThroughPay({ title, requests, flexible, onOtherWallet, onPai
       <input type="text" readOnly value={wallet.address} className="mono" aria-label="Your Fairground address" onFocus={(e) => e.currentTarget.select()} />
       <button type="button" className="btn small" onClick={copy}>Copy address</button>
       {qr && <img className="qr" src={qr} alt="QR code to send ALGO to your Fairground address" />}
-      <span className="tiny muted">Anything above what the payment needs goes to them with it.</span>
+      <span className="tiny muted">Anything above what the payment needs, about {pending?.extra ? usd(BigInt(pending.extra)) : '3% of the payment plus about 0.24 ALGO'}, goes to {payee} with it. Only send what you are shown.</span>
     </div>
   );
 
@@ -184,13 +195,20 @@ export function PassThroughPay({ title, requests, flexible, onOtherWallet, onPai
         <div className="muted small">{requests.length > 1 ? `${requests.length} payments, made together` : 'Straight to their wallet'}</div>
       </div>
       {!pending ? <>
-        <p className="small">No balance needed. You buy just enough ALGO, Fairground turns it into this payment and closes your wallet, so nothing is left behind and there’s no wallet to set up.</p>
+        <p className="small">No balance needed. You send just enough ALGO to a wallet on this device. That wallet converts the ALGO and pays directly, then closes. Nobody else, including the people who make Fairground, can move it.</p>
+        {overCeiling ? <p className="card small warn">Payments without a balance are limited to {usd(NO_BALANCE_CEILING)} each in this early release. This one is {usd(total)}. Pay from a wallet holding USDC instead.</p> : <>
+          <div className="card small stack" style={{ gap: 4 }} data-testid="extra-notice">
+            <span>You will send about <strong>{estimate && estimate !== 'unavailable' ? `${algo(estimate.need)} ALGO` : 'a little more ALGO than the payment'}</strong>. The estimated extra is <strong>{estimate && estimate !== 'unavailable' ? usd(estimate.extra) : 'about 3% of the payment plus about 0.24 ALGO'}</strong>, and it goes to <strong>{payee}</strong> along with the payment.</span>
+            <span className="tiny muted">It covers price moves and the wallet's own minimum. If much more than that arrives, you will be asked before anything is paid.</span>
+          </div>
+          <p className="tiny muted">Limit: {usd(NO_BALANCE_CEILING)} per payment without a balance (early release).</p>
+        </>}
         {card && <>
           {stateField}
-          <button type="button" className="btn primary block" disabled={starting || subdivision.length !== 2} onClick={() => start('card')}>{starting ? 'Opening checkout…' : 'Pay by card with Meld'}</button>
-          <p className="tiny muted">Meld connects you to a payment provider for the card payment and identity check. It shows its fees before you pay. Any cents left over go to them with the payment.</p>
+          <button type="button" className="btn primary block" disabled={starting || overCeiling || subdivision.length !== 2} onClick={() => start('card')}>{starting ? 'Opening checkout…' : 'Pay by card with Meld'}</button>
+          <p className="tiny muted">Meld connects you to a payment provider for the card payment and identity check. It shows its fees before you pay. Any extra goes to {payee} with the payment.</p>
         </>}
-        <button type="button" className={`btn ${card ? 'ghost' : 'primary'} block`} disabled={starting} onClick={() => start('transfer')}>Send ALGO from an exchange</button>
+        <button type="button" className={`btn ${card ? 'ghost' : 'primary'} block`} disabled={starting || overCeiling} onClick={() => start('transfer')}>Send ALGO from an exchange</button>
         {!card && wallet.config && <p className="tiny muted">Card payments aren’t available yet.</p>}
         {onOtherWallet && <button type="button" className="btn ghost block" disabled={starting} onClick={onOtherWallet}>Pay from another Algorand wallet</button>}
       </> : <>
@@ -200,7 +218,12 @@ export function PassThroughPay({ title, requests, flexible, onOtherWallet, onPai
           {card && <>{stateField}<button type="button" className="btn primary" disabled={subdivision.length !== 2} onClick={() => topUp(result.total - result.usdc)}>Add {usd(result.total - result.usdc)} by card</button></>}
           <button type="button" className="btn" onClick={() => setShowAddress(true)}>Send more ALGO from an exchange</button>
         </div>}
-        {!working && result?.status !== 'short' && result?.status !== 'paid' && <>
+        {!working && result?.status === 'extra' && <div className="card stack" data-testid="extra-ask">
+          <span className="small">More ALGO arrived than this payment needs: about {usd(result.extra)} extra. Nothing has been paid yet. Pay now and give the extra to {payee}, or keep it as your own balance.</span>
+          <button type="button" className="btn primary" onClick={() => { savePassThrough(account, { ...pending, extraOk: result.extra.toString() }); void finish(); }}>Pay, and give {usd(result.extra)} extra to {payee}</button>
+          <button type="button" className="btn" onClick={() => stop(true)}>Keep the extra as my balance</button>
+        </div>}
+        {!working && result?.status !== 'short' && result?.status !== 'paid' && result?.status !== 'extra' && <>
           {pending.via === 'card'
             ? <p className="small">Finish in the Meld window. As soon as the ALGO arrives, the payment goes through. Keep this open, or come back later: it finishes when you next open Fairground.</p>
             : address}
@@ -257,7 +280,7 @@ function Banner({ pending, onOpen }: { pending: PendingPassThrough; onOpen: () =
   const { toast } = useApp();
   const requests = pending.requests.map((r) => ({ to: r.to, amount: BigInt(r.amount), memo: r.memo }));
   const { result, working, error } = useFinish(pending, requests, () => toast(`Paid: ${pending.label}.`));
-  const status = working ? 'paying now' : result?.status === 'short' ? 'needs a little more' : error ? 'needs another try' : 'waiting for your ALGO';
+  const status = working ? 'paying now' : result?.status === 'short' ? 'needs a little more' : result?.status === 'extra' ? 'needs your OK' : error ? 'needs another try' : 'waiting for your ALGO';
   return (
     <div role="status" className="row between" style={{ padding: '10px 16px', gap: 8 }}>
       <span className="small">{pending.label}: {status} · {usd(totalOf(pending))}</span>
