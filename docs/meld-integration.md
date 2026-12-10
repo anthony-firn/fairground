@@ -64,7 +64,7 @@ ID is guessed in the shipped configuration. The supplier must support the reques
 For the website's Netlify Edge function, set private environment values, then redeploy:
 
 ```text
-MELD_PAYMENTS_ENABLED=false
+PAYMENTS_ENABLED=false
 MELD_API_KEY=<production private API key>
 MELD_BUY_PROVIDER=<approved supplier ID>
 MELD_ALGO_CURRENCY_CODE=<canonical native Algorand ALGO ID>
@@ -76,7 +76,7 @@ MELD_SELL_PAYMENT_METHOD=<approved bank payout method ID>
 # MELD_CHECKOUT_ORIGINS=https://meldcrypto.com
 ```
 
-Enable `MELD_PAYMENTS_ENABLED=true` only with working production routes. A missing key or purchase route leaves the
+Enable `PAYMENTS_ENABLED=true` only with working production routes. A missing key or purchase route leaves the
 wallet's ramp disabled; without the three cash-out settings, purchases work and Cash out shows exchange instructions. Sandbox keys stay in the loopback-only preview. Netlify calls Meld directly; the old
 `PAYMENTS_ORIGIN` and `PAYMENTS_PROXY_SECRET` forwarding configuration is no longer read by the website edge.
 Its request limit is per edge isolate, not a global account quota. Meld/provider account limits still apply.

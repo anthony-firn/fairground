@@ -145,6 +145,7 @@ export function DonationSheet({ amount, payment, onClose }: Props) {
         title={together.length > 1 ? `Donate to ${together.length} recipients` : `Donate to ${together[0].label}`}
         requests={together.map(({ to, amount, memo }) => ({ to, amount, memo }))}
         flexible
+        payee={together[0].recipient === 'development' ? 'Anthony Firn (Fairground development)' : together[0].label}
         onOtherWallet={() => (setOtherWallet(true), setQueue(together), setTogether([]))}
         onClose={() => setTogether([])}
         onPaid={(transfers) => finished(transfers.map((t) => ({ txid: t.id, amount: t.amount, recipient: together.find((d) => d.to === t.receiver && d.memo === t.note)!.recipient })))}

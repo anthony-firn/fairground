@@ -18,6 +18,11 @@ import { DEFAULT_ALGOD, walletState } from './walletkey.ts';
 export const PASS_THROUGH_RESERVE = 240_000n;
 /** ALGO bought above the quote, because buying dollars back costs more than selling them and prices move during checkout. */
 export const BUFFER_BPS = 300n;
+/** The most one payment without a balance may total: $250. Bounds the harm of a mistake in this early release. */
+export const NO_BALANCE_CEILING = 250_000_000n;
+/** If more than this share (10%) of the payment, or more than $1, arrives above what it needs, ask before paying it on. */
+export const EXTRA_LIMIT_BPS = 1_000n;
+export const EXTRA_LIMIT_MICROS = 1_000_000n;
 /** Payments in one group, which also closes the account. */
 export const MAX_RECIPIENTS = 14;
 
@@ -43,17 +48,38 @@ export async function convert(keys: WalletKeys, from: number, to: number, amount
 
 /** Micro-ALGO to buy for payments totalling `total` micro-dollars, including the reserve and the opt-in's fee. */
 export async function algoToBuy(total: bigint, n: Network = {}): Promise<bigint> {
+  return (await priceOf(total, n)).need;
+}
+
+const needOf = (quote: bigint) => (quote * (10_000n + BUFFER_BPS)) / 10_000n + PASS_THROUGH_RESERVE + 1_000n;
+
+/** The router's quote in micro-ALGO for `total` micro-dollars, and the ALGO to buy for it. */
+async function priceOf(total: bigint, n: Network) {
   const { router, routerFetch } = resolve(n);
   const q = await quoteSwap(USDC_ASSET_ID, 0, total, routerFetch, router);
-  return (q.quote * (10_000n + BUFFER_BPS)) / 10_000n + PASS_THROUGH_RESERVE + 1_000n;
+  return { quote: q.quote, need: needOf(q.quote) };
 }
+
+/** Micro-dollars of ALGO `algo` above what paying `total` needs (zero if none), at the current price. */
+const extraAbove = (total: bigint, algo: bigint, p: { quote: bigint; need: bigint }) => (algo > p.need ? ((algo - p.need) * total) / p.quote : 0n);
+
+/** What the payer is told before sending anything: the ALGO to send and the estimated extra, in micro-dollars, that goes to the recipient. */
+export async function estimateExtra(total: bigint, n: Network = {}): Promise<{ need: bigint; extra: bigint }> {
+  const p = await priceOf(total, n);
+  return { need: p.need, extra: ((p.need - p.quote) * total) / p.quote };
+}
+
+/** Whether `extra` micro-dollars above `total` is more than the payer should be paid on without being asked. */
+export const extraNeedsAsking = (extra: bigint, total: bigint): boolean => extra > EXTRA_LIMIT_MICROS || extra * 10_000n > total * EXTRA_LIMIT_BPS;
 
 export type PassThrough =
   /** Too little ALGO has arrived to start. */
   | { status: 'waiting'; algo: bigint }
   /** Converted, but short of the payments (prices moved); more ALGO finishes it. */
   | { status: 'short'; usdc: bigint; total: bigint }
-  | { status: 'paid'; transfers: Transfer[] };
+  | { status: 'paid'; transfers: Transfer[] }
+  /** More arrived than the payment needs (over 10% or $1): nothing is paid until the payer agrees. `extra` is micro-dollars. */
+  | { status: 'extra'; extra: bigint; to: string };
 
 export interface PassThroughOptions extends Network {
   /** Whether this payment set up the wallet's USDC holding, so everything in it is the payer's money for this payment. */
@@ -62,6 +88,10 @@ export interface PassThroughOptions extends Network {
   onSetUp?: () => void;
   /** Donations: if prices moved, pay what arrived, split in the same proportions. */
   flexible?: boolean;
+  /** The payer agreed to give the extra to the first recipient. */
+  acceptExtra?: boolean;
+  /** Overrides NO_BALANCE_CEILING (tests only). */
+  ceiling?: bigint;
 }
 
 /**
@@ -73,6 +103,8 @@ export async function passThrough(keys: WalletKeys, requests: PaymentRequest[], 
   if (requests.some((r) => r.to === keys.address || r.amount <= 0n)) throw new Error('That isn’t a payment this wallet can make.');
   const { algod, fetch: f } = resolve(o);
   const total = requests.reduce((n, r) => n + r.amount, 0n);
+  const ceiling = o.ceiling ?? NO_BALANCE_CEILING;
+  if (total > ceiling) throw new Error(`Payments without a balance are limited to $${ceiling / 1_000_000n} each in this early release. Pay from a wallet holding USDC instead.`);
   let state = await walletState(keys.address, algod, f);
   if (state.active && !o.ownsHolding) throw new Error('This wallet holds a balance, so pay from it instead.');
   if (!state.active) {
@@ -80,6 +112,11 @@ export async function passThrough(keys: WalletKeys, requests: PaymentRequest[], 
     await confirmed(await submit([sign(usdcOptIn(keys.address, await suggestedParams(algod, f)), keys.seed)], algod, f), algod, f);
     o.onSetUp?.();
     state = await walletState(keys.address, algod, f);
+  }
+  if (!o.acceptExtra) {
+    // Ask before an unexpectedly large amount goes to the recipient, whether it is still ALGO or already converted.
+    const extra = state.usdc >= total ? state.usdc - total : state.algo > PASS_THROUGH_RESERVE ? extraAbove(total, state.algo, await priceOf(total, o)) : 0n;
+    if (extraNeedsAsking(extra, total)) return { status: 'extra', extra, to: requests[0].to };
   }
   const spare = state.algo - PASS_THROUGH_RESERVE;
   if (state.usdc < total && spare >= 100_000n) {

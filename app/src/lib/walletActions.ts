@@ -2,7 +2,7 @@
 import { authHeader } from '@core/httpauth.ts';
 import { algorandUsdc, USDC_ASSET_ID } from '@core/rails/algorand.ts';
 import type { PaymentRequest, Transfer } from '@core/rails/rail.ts';
-import { algoToBuy, convert, paidAlready, passThrough, type PassThrough } from '@core/passthrough.ts';
+import { algoToBuy, convert, estimateExtra, NO_BALANCE_CEILING, paidAlready, passThrough, type PassThrough } from '@core/passthrough.ts';
 import { sellOrderProblem, type RampOrder, type RampSession } from '@core/ramp.ts';
 import {
   confirmed, convertibleAlgo, needsFeeTopUp, sign, submit, suggestedParams, usdcOptIn, usdcPayment, walletKeys, walletState,
@@ -145,7 +145,7 @@ const requestsOf = (p: PendingPassThrough): PaymentRequest[] => p.requests.map((
  * Starts a payment without a balance: checks every recipient can receive USDC, works out how much ALGO it takes, and
  * saves it so it finishes whenever that ALGO arrives, by card or from an exchange.
  */
-export async function startPassThrough(account: Account, label: string, requests: PaymentRequest[], via: 'card' | 'transfer', flexible = false): Promise<PendingPassThrough> {
+export async function startPassThrough(account: Account, label: string, requests: PaymentRequest[], via: 'card' | 'transfer', flexible = false, payee?: string): Promise<PendingPassThrough> {
   requireRealPayments();
   const keys = walletKeys(account.nostrKey);
   if ((await walletState(keys.address)).active) throw new Error('Your wallet holds a balance, so pay from it instead.');
@@ -153,8 +153,9 @@ export async function startPassThrough(account: Account, label: string, requests
     if (!(await algorandUsdc.canReceive(r.to))) throw new Error('A recipient’s wallet can’t receive payments yet, so nothing was charged.');
   }
   const total = requests.reduce((n, r) => n + r.amount, 0n);
+  if (total > NO_BALANCE_CEILING) throw new Error(`Payments without a balance are limited to $${NO_BALANCE_CEILING / 1_000_000n} each in this early release.`);
   const pending: PendingPassThrough = {
-    label, via, flexible, requests: requests.map((r) => ({ to: r.to, amount: r.amount.toString(), memo: r.memo })),
+    label, via, flexible, payee, extra: (await estimateExtra(total)).extra.toString(), requests: requests.map((r) => ({ to: r.to, amount: r.amount.toString(), memo: r.memo })),
     need: (await algoToBuy(total)).toString(), created: Math.floor(Date.now() / 1000),
   };
   savePassThrough(account, pending);
@@ -187,7 +188,7 @@ export async function finishPassThrough(account: Account, requests: PaymentReque
     }
     const earlier = await paidAlready(keys.address, requestsOf(pending), pending.created - 60, algorandUsdc).catch(() => undefined);
     const result = earlier ? { status: 'paid' as const, transfers: earlier } : await passThrough(keys, requestsOf(pending), {
-      ownsHolding: !!pending.ownsHolding, flexible: pending.flexible,
+      ownsHolding: !!pending.ownsHolding, flexible: pending.flexible, acceptExtra: !!pending.extraOk,
       onSetUp: () => savePassThrough(account, { ...pending, ownsHolding: true }),
     });
     if (result.status === 'paid') savePassThrough(account, null);
@@ -197,3 +198,6 @@ export async function finishPassThrough(account: Account, requests: PaymentReque
   const locks = (navigator as Navigator & { locks?: LockManager }).locks;
   return locks ? locks.request(`fairground-pass-through-${account.pubkey}`, run) : run();
 }
+
+/** The ALGO to send and the estimated extra (micro-dollars) that goes to the recipient, shown before anything is sent. */
+export const estimatePassThrough = (total: bigint) => estimateExtra(total);

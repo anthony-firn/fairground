@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { createGateway } from '../src/gateway.ts';
 import { DEFAULT_RELAYS } from '../src/defaults.ts';
 import { createPaymentBridge } from './payment-bridge.ts';
-import { meldOptions } from './meld-config.ts';
+import { meldOptions, paymentsEnabled } from './meld-config.ts';
 
 const required = (key: string) => {
   const value = process.env[key];
@@ -12,7 +12,7 @@ const required = (key: string) => {
 };
 const appUrl = process.env.FAIRGROUND_APP_URL ?? 'https://www.evolvetech.dev/play/fairground/';
 const base = '/fairground';
-const enabled = process.env.PAYMENTS_ENABLED === 'true';
+const enabled = paymentsEnabled(process.env);
 // Public wallets use mainnet. Sandbox credentials are used only by the local preview.
 const bridge = createPaymentBridge({
   secret: required('PAYMENTS_PROXY_SECRET'), publicOrigin: new URL(appUrl).origin, base,
