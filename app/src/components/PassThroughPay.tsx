@@ -235,7 +235,7 @@ export function PassThroughPay({ title, requests, flexible, payee: payeeProp, on
         {error && <p className="small warn">{error} <button type="button" className="btn small" onClick={finish}>Try again</button></p>}
         {!working && (arrived === 0n && !pending.ownsHolding
           ? <button type="button" className="btn ghost block" onClick={() => stop(false)}>Cancel payment</button>
-          : result?.status === 'short' || result?.status === 'extra' || (arrived > 0n && arrived < need)
+          : result?.status === 'short' || (arrived > 0n && arrived < need)
             ? <button type="button" className="btn ghost block" onClick={() => stop(true)}>Keep it as my balance instead</button>
             : null)}
       </>}
