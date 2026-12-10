@@ -84,6 +84,9 @@ export async function estimateExtra(total: bigint, n: Network = {}): Promise<{ n
 /** Whether `extra` micro-dollars above `total` is more than the payer should be paid on without being asked. */
 export const extraNeedsAsking = (extra: bigint, total: bigint): boolean => extra > EXTRA_LIMIT_MICROS || extra * 10_000n > total * EXTRA_LIMIT_BPS;
 
+/** Whether paying on `extra` micro-dollars above `total` would pass the per-payment ceiling, so it can't be agreed to. */
+export const extraOverCeiling = (extra: bigint, total: bigint): boolean => extraNeedsAsking(extra, total) && total + extra > NO_BALANCE_CEILING;
+
 export type PassThrough =
   /** Too little ALGO has arrived to start. */
   | { status: 'waiting'; algo: bigint }
@@ -129,7 +132,7 @@ export async function passThrough(keys: WalletKeys, requests: PaymentRequest[], 
     const agreed = o.acceptedExtra ?? 0n;
     if (extraNeedsAsking(extra > agreed ? extra - agreed : 0n, total)) return { status: 'extra', extra, to: requests[0].to };
     // An accepted extra never lifts the per-payment ceiling.
-    if (extraNeedsAsking(extra, total) && total + extra > NO_BALANCE_CEILING) throw new Error(`With the extra, this would be over the $${NO_BALANCE_CEILING / 1_000_000n} limit for payments without a balance in this early release. Keep the extra as your balance instead.`);
+    if (extraOverCeiling(extra, total)) throw new Error(`With the extra, this would be over the $${NO_BALANCE_CEILING / 1_000_000n} limit for payments without a balance in this early release. Keep the extra as your balance instead.`);
   }
   const spare = state.algo - PASS_THROUGH_RESERVE;
   if (state.usdc < total && spare >= 100_000n) {
