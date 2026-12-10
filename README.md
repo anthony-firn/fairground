@@ -1,14 +1,34 @@
 # Fairground
 
-A social network with no company in the middle. Advertisers and fans pay creators directly, every deal is a signed
-public record anyone can check, and readers control their own feed algorithm. The social network uses distributed
-storage and a static app. Optional card/bank integrations require an approved payment gateway with a fixed IP;
-the [near-$0 hosting plan](docs/payment-hosting-options.md) explores free-tier and contributor-run gateways,
-with a [small-server deployment](gateway/payments/README.md) available as a paid fallback.
+A social network with no company in the middle. Posts live on relays anyone can run, each reader's feed is ranked on
+their own device by a recipe they control, and advertisers and fans pay creators directly, with every deal a signed
+public record anyone can check.
+
+![The "Why you're seeing this" panel in the web app: the feed is ranked on the reader's device, and each post shows which signals placed it there (test data).](docs/why-this-post.jpg)
 
 **Status: early release.** The protocol core, the web app and the Android and iOS projects are built and tested. Try it
-at **[evolvetech.dev/play/fairground](https://www.evolvetech.dev/play/fairground/)**. Payments are real USDC; use small
-amounts while it matures.
+at **[evolvetech.dev/play/fairground](https://www.evolvetech.dev/play/fairground/)**. Everything social works without
+money. Payments are optional and real (USDC on Algorand); use small amounts while it matures.
+
+## How it works, in short
+
+- **No money or sign-up needed to use it.** Opening the app creates an account on the device. Posts, photos, videos,
+  podcasts, comments, search and the marketplace listings work from the first minute.
+- **Posts are signed events on relays.** Fairground uses Nostr's event format and relays, which anyone can run, but
+  shows only Fairground accounts. The app is a static site; the same code ships as the iOS and Android apps.
+- **Ranking happens on the reader's device.** A small embedding model in the browser learns from likes and reading
+  time, every post can show why it is there, and nothing about a reader's reading leaves the device.
+- **Deals are signed records.** A sponsorship is four signed events (offer, acceptance, the `#ad` post and the payment
+  receipt), each with a post-quantum ML-DSA-65 signature next to Nostr's Schnorr signature.
+- **Money moves wallet to wallet.** A payment goes straight from the payer's wallet to the recipient's, in USDC on
+  Algorand, signed on the payer's device. Fairground never holds or pools anyone's money; a split donation is several
+  direct payments. Card and bank checkout is built but not live: it needs an approved payment gateway with a fixed IP
+  ([Meld integration](docs/meld-integration.md), [hosting options](docs/payment-hosting-options.md),
+  [small-server deployment](gateway/payments/README.md)).
+- **One relay failing doesn't stop the app.** A relay that refuses connections (an HTTP 503, say) rests for a few
+  minutes while the others carry reads and posts ([relayhealth.ts](src/relayhealth.ts)).
+
+The rest of this README covers each part in detail, then the limits.
 
 ## Easy first
 
@@ -25,7 +45,7 @@ seconds:
 - **One kind of account.** Anyone can post, earn, advertise, run a survey or run a relay, and creators keep the same
   feed as everyone else.
 
-## How it works
+## How it works in detail
 
 **Its own network, built on Nostr's plumbing.** A post is an event signed by its author's key and stored on
 independent relays that anyone can run, the way [Nostr](https://github.com/nostr-protocol/nips) works. But Fairground
@@ -234,12 +254,12 @@ Node.js 22.18 or later. The protocol core runs as TypeScript with no build step;
 
 ```sh
 npm install
-npm test                  # protocol core: 135 unit tests
+npm test                  # protocol core: 155 unit tests
 npm run typecheck
 npm run app:dev           # the app on http://localhost:5173
 npm run app:build         # static build in app/dist
 node tools/dev-relay.ts   # an empty local relay; open the app with ?relay=ws://localhost:7777
-node e2e/smoke.ts         # end-to-end test of the built app in Chrome, against labelled test fixtures
+node e2e/smoke.ts         # end-to-end test of the built app in Chrome, against labelled test fixtures and a relay that refuses
 node e2e/market.ts        # two people: comments, safety, buying, requests, offers and orders
 node e2e/media.ts         # photos, videos, shorts, listening, search, languages, and the desktop and phone layouts
 node e2e/podcast.ts       # a show and episode, a campaign, a recorded read, approval, playback, RSS and stitching, donating
@@ -298,12 +318,19 @@ Store releases need signing keys and developer accounts, which aren't part of th
 | `src/vault.ts` | Username-and-password vaults with passkey and recovery-code factors |
 | `src/memos.ts` | Payment memos that tie each transfer to its purpose |
 | `src/rails/algorand.ts` | USDC on Algorand: addresses, opt-in checks, payment links, transfer verification |
+| `src/relayhealth.ts` | Rests a relay that refuses connections, so reads and posts go through the others |
 | `src/defaults.ts` | Default relays, index publisher, development address and gateway |
 | `app/` | The React app, its on-device model worker, and the Capacitor iOS and Android projects |
 | `gateway/` | The gateway as one bundled module for edge platforms |
-| `tools/` | Dev relay (with simple NIP-50 search), the CPI publisher, and in `tools/bootstrap-miner/` the operator-only miner and Nano settlement utility that fund the development wallet |
+| `tools/` | Dev relay (with simple NIP-50 search), the CPI publisher, and in `tools/bootstrap-miner/` the operator-only miner and Nano settlement utility that seeded the development wallet (switched off; not run on visitors' devices) |
 | `e2e/` | End-to-end tests, their test fixtures and tiny generated test media, and the demo-video recorder (real posts only) |
 | `docs/protocol.md` | Event formats and verification rules |
+
+## Support development
+
+Optional. Fairground is free and open source, and stays free either way. Support pays for hosting and development
+time. There are no rewards, perks or returns, and it is not tax-deductible. Give from **You > Support Fairground** in
+the app, or see [evolvetech.dev/support](https://www.evolvetech.dev/support/).
 
 ## License
 

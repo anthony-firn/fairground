@@ -1,10 +1,11 @@
 /**
  * End-to-end smoke test: the built app in Chrome against a local relay with test fixtures. Covers a newcomer's first minute (onboarding,
- * a ranked feed, "why", liking, posting), creator and advertiser flows, and signing in on a second device.
+ * a ranked feed, "why", liking, posting), creator and advertiser flows, signing in on a second device, and a relay that refuses.
  *
  *   npm run app:build && node e2e/smoke.ts          # uses the system Chrome
  */
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
@@ -111,6 +112,30 @@ try {
   assert.equal(restored, me);
   const topics = await other.evaluate(() => localStorage.getItem('fairground.topics'));
   assert.equal(topics, '["Cooking"]', 'settings came along');
+
+  step('a relay that refuses connections (HTTP 503) is skipped; the feed loads from the others');
+  let refused = 0;
+  const down = createServer((_req, res) => { refused++; res.writeHead(503).end(); });
+  down.on('upgrade', (_req, socket) => { refused++; socket.end('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n'); });
+  await new Promise<void>((resolve) => down.listen(7792, resolve));
+  try {
+    const c = await browser.newContext({ viewport: { width: 420, height: 900 } });
+    await inertMoney(c);
+    const third = await c.newPage();
+    watch(third);
+    await third.goto(`${url}&relay=ws://localhost:7792`);
+    await third.getByRole('button', { name: 'Skip and start' }).click();
+    await third.locator('article.post').first().waitFor({ timeout: 10_000 });
+    assert.ok(await third.locator('article.post').count() >= 8);
+    await third.waitForTimeout(3000);
+    console.log(`  refusing relay was asked ${refused} time(s)`);
+    assert.ok(refused <= 2, 'the refusing relay is not retried on every query');
+    await third.goto(`${url}&relay=ws://localhost:7792#/relays`);
+    await third.getByText(/not answering; trying again at/).waitFor({ timeout: 10_000 });
+    await c.close();
+  } finally {
+    await new Promise((done) => down.close(done));
+  }
 
   step('the on-device model personalizes the feed (downloads the model once)');
   const status = await page.goto(url).then(() => page.locator('.status').first());

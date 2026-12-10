@@ -176,7 +176,7 @@ export function DonationSheet({ amount, payment, onClose }: Props) {
         and relays (often run by your own audience) carry everyone’s posts.</p>
       <p className="small">You can pay directly from an Algorand wallet holding USDC, or transfer crypto from an exchange into Fairground first. Card and bank checkout are not available here yet.</p>
       <button type="button" className="btn block" onClick={() => setFunding(true)}>How to use crypto I already own</button>
-      <p className="tiny muted">Development support goes to Anthony Firn for this project. It is voluntary support, not an investment or a tax-deductible charitable contribution. Relay shares go to independent operators. Payments and their notes are public on Algorand, including when you hide the social receipt. Network fees apply; confirmed transfers cannot simply be reversed. <a href="https://www.evolvetech.dev/terms/" target="_blank" rel="noopener noreferrer">Support details and payment help</a></p>
+      <p className="tiny muted">Development support goes to Anthony Firn for this project. It is a voluntary gift: no rewards, perks or returns, not an investment, and not a tax-deductible charitable contribution. Relay shares go to independent operators. Payments and their notes are public on Algorand, including when you hide the social receipt. Network fees apply; confirmed transfers cannot simply be reversed. <a href="https://www.evolvetech.dev/support/" target="_blank" rel="noopener noreferrer">Support details and payment help</a></p>
       {nobody ? (
         <p className="card small">Donations open as soon as Fairground’s development fund is ready to receive. Thank you for thinking of it.</p>
       ) : (

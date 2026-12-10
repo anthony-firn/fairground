@@ -14,7 +14,7 @@ import { pqKeys } from '../lib/data.ts';
 import { nowSeconds, shortKey, usd } from '../lib/format.ts';
 import { useEvents } from '../lib/hooks.ts';
 import { modelChoice, type ModelChoice } from '../lib/model.ts';
-import { pool, publish, query, relays, setRelays } from '../lib/net.ts';
+import { pool, publish, query, relayHealth, relays, setRelays } from '../lib/net.ts';
 import { isBrowserLanguage, languageName, readerLangs, resetLearnedLanguages, setExtraLanguage } from '../lib/language.ts';
 import { passkeysSupported } from '../lib/passkey.ts';
 import { load, save } from '../lib/storage.ts';
@@ -361,11 +361,12 @@ export function RelaysScreen() {
     <>
       <TopBar title="Relays" back={() => navigate('/you')} />
       <div className="page">
-        <p className="muted small">Relays are independent servers that carry posts. Using several keeps you online if one goes down.</p>
+        <p className="muted small">Relays are independent servers that carry posts. Using several keeps you online if one goes down: a relay that refuses to connect is skipped for a few minutes while the others carry on.</p>
         <div className="card list">
           {list.map((r) => (
             <div key={r} className="row between" style={{ padding: '12px 4px' }}>
-              <span className="status"><span className={`dot ${status.get(r) || status.get(`${r}/`) ? 'good' : ''}`} />{r.replace(/^wss?:\/\//, '')}</span>
+              <span className="status"><span className={`dot ${status.get(r) || status.get(`${r}/`) ? 'good' : ''}`} />{r.replace(/^wss?:\/\//, '')}
+                {relayHealth.resting(r) && <span className="small muted"> (not answering; trying again at {new Date(relayHealth.resting(r)!.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})</span>}</span>
               <button type="button" className="btn ghost small" disabled={list.length < 2} onClick={() => update(list.filter((x) => x !== r))}>Remove</button>
             </div>
           ))}
@@ -443,7 +444,9 @@ export function About() {
         <h2>How it’s funded</h2>
         <div className="card stack">
           <p className="small" style={{ margin: 0 }}>Fairground takes no cut of anything. It runs on optional donations, split between development and the relays
-            that carry posts. Every donation is a public transfer you can check.</p>
+            that carry posts. Every donation is a public transfer you can check. A donation is a gift: it buys no rewards, perks or
+            returns, and it is not tax-deductible.</p>
+          <a className="small" href="https://www.evolvetech.dev/support/" target="_blank" rel="noopener noreferrer">What support pays for</a>
           {DEVELOPMENT_ADDRESS && (
             <p className="tiny muted" style={{ margin: 0, wordBreak: 'break-all' }}>Development fund (USDC on Algorand):{' '}
               <a href={`https://explorer.perawallet.app/address/${DEVELOPMENT_ADDRESS}/`} target="_blank" rel="noopener noreferrer">{DEVELOPMENT_ADDRESS}</a>

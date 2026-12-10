@@ -8,10 +8,17 @@ import type { Event, EventTemplate, VerifiedEvent } from 'nostr-tools/pure';
 import { DEFAULT_RELAYS } from '@core/defaults.ts';
 import { normalizeRelayUrl } from '@core/memos.ts';
 import { periodOf } from '@core/support.ts';
+import { RelayHealth } from '@core/relayhealth.ts';
 import { load, save } from './storage.ts';
 import { LOCAL_PILOT } from './pilot.ts';
 
+/** Relays that refuse a connection rest for a while instead of being retried on every query (relayhealth.ts). */
+export const relayHealth = new RelayHealth();
+
 export const pool = new SimplePool();
+pool.onRelayConnectionFailure = (url) => relayHealth.failed(url);
+pool.onRelayConnectionSuccess = (url) => relayHealth.succeeded(url);
+pool.allowConnectingToRelay = (url) => relayHealth.allow(url, relays());
 
 /** `?relay=ws://localhost:7777` (repeatable) points the app at other relays, e.g. the dev relay. */
 const override = new URLSearchParams(location.search).getAll('relay');
