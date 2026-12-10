@@ -353,7 +353,7 @@ try {
   await newcomer.page.getByTestId('extra-ask').waitFor({ timeout: 30000 });
   assert.equal(usdcOf(creatorWallet)!, creatorBefore, 'nothing is paid until the payer agrees');
   await shots2(newcomer.page, 'extra-ask');
-  await newcomer.page.getByRole('button', { name: /^Pay, and give \$[\d.]+ extra to the recipient$/ }).click();
+  await newcomer.page.getByRole('button', { name: /^Pay, and give \$[\d.]+ extra to this creator$/ }).click();
   await newcomer.page.getByText('Thank you for supporting them.').waitFor({ timeout: 30000 });
   const viaCard = chain.txns.find((t) => t.sender === newcomerWallet && t.receiver === creatorWallet && t.type === 'axfer' && t.amount === 5_000_000n)!;
   assert.equal(new TextDecoder().decode(viaCard.note), `fairground:support:${creator.pubkey}`);

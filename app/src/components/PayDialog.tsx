@@ -23,7 +23,7 @@ interface Props {
   onClose: () => void;
   /** Open on paying from another Algorand wallet. */
   external?: boolean;
-  /** Who receives anything above the payment when paying without a balance; defaults to the title. */
+  /** Who receives anything above the payment when paying without a balance; defaults to "the recipient". */
   payee?: string;
 }
 
@@ -114,7 +114,7 @@ function Payment({ title, payee, description, request, onPaid, onClose, external
     catch { toast('Select the value and copy it.'); }
   };
 
-  if (passing) return <PassThroughPay title={title} payee={payee ?? title} requests={[request]} onPaid={(t) => finish(t[0])} onOtherWallet={() => (setPassing(false), setExternal(true))} onClose={() => setPassing(false)} />;
+  if (passing) return <PassThroughPay title={title} payee={payee} requests={[request]} onPaid={(t) => finish(t[0])} onOtherWallet={() => (setPassing(false), setExternal(true))} onClose={() => setPassing(false)} />;
   if (funding) return <CryptoFundingSheet onClose={() => setFunding(false)} />;
   if (adding) return <RampSheet side="BUY" initial={formatUsd(request.amount - balance + 1_000_000n)} onClose={() => setAdding(false)} />;
   return (

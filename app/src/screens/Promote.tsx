@@ -112,6 +112,7 @@ function AcceptanceRow({ acceptance, delivery, receipt }: { acceptance: Event; d
       {paying && (
         <PayDialog
           title={`Pay ${offer.title}`}
+          payee="the creator"
           description="This goes straight to the creator’s wallet."
           request={{ to: payTo, amount: due.amount, memo: MEMO.deal(acceptance.id) }}
           onClose={() => setPaying(false)}

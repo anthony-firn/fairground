@@ -262,7 +262,7 @@ function OrderSheet({ seller, payTo, lines, options, title, onClose }: {
 
   if (order) {
     return (
-      <PayDialog title={`Pay for ${title}`} description="Straight to the seller’s wallet. The order is already with them." request={{ to: payTo.address, amount: total, memo: MEMO.order(order.orderId) }}
+      <PayDialog title={`Pay for ${title}`} payee="the seller" description="Straight to the seller’s wallet. The order is already with them." request={{ to: payTo.address, amount: total, memo: MEMO.order(order.orderId) }}
         onClose={() => (onClose(), navigate('/orders'))}
         onPaid={async (t) => {
           save('orders', load<StoredOrder[]>('orders', []).map((s) => (s.order.orderId === order.orderId ? { ...s, txid: t.id } : s)));
@@ -666,7 +666,7 @@ export function useAcceptQuote() {
     }
   }
   const dialog = paying && (
-    <PayDialog title={`Pay for ${paying.quote.title}`} request={{ to: paying.quote.payTo.address, amount: BigInt(paying.quote.amount), memo: MEMO.order(paying.order.orderId) }}
+    <PayDialog title={`Pay for ${paying.quote.title}`} payee="the seller" request={{ to: paying.quote.payTo.address, amount: BigInt(paying.quote.amount), memo: MEMO.order(paying.order.orderId) }}
       onClose={() => setPaying(null)}
       onPaid={async (t) => {
         save('orders', load<StoredOrder[]>('orders', []).map((s) => (s.order.orderId === paying.order.orderId ? { ...s, txid: t.id } : s)));

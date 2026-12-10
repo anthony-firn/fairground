@@ -58,6 +58,7 @@ export function SupportSheet({ page, onClose }: { page: SupportPage; onClose: ()
     return (
       <PayDialog
         title="Support this creator"
+        payee="this creator"
         description="All of it goes to the creator. Nothing links this payment to your Fairground account."
         request={{ to: page.payTo, amount, memo: MEMO.support(page.creator) }}
         onClose={onClose}

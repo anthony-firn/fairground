@@ -351,7 +351,7 @@ function CreatorRow({ offer, acceptance, placement, approvals, receipt, onChange
         </Sheet>
       )}
       {paying && acceptance && placement && (
-        <PayDialog title={`Pay for ${offer.title}`} description="This goes straight to the creator’s wallet." request={{ to: payTo, amount: due.amount, memo: MEMO.deal(acceptance.id) }}
+        <PayDialog title={`Pay for ${offer.title}`} payee="the creator" description="This goes straight to the creator’s wallet." request={{ to: payTo, amount: due.amount, memo: MEMO.deal(acceptance.id) }}
           onClose={() => setPaying(false)}
           onPaid={async (t) => {
             setPaying(false);

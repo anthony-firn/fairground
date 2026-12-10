@@ -52,7 +52,7 @@ function PassOnSheet({ due, onClose }: { due: bigint; onClose: () => void }) {
   if (queue.length) {
     const { page, amount } = queue[0];
     return (
-      <PayDialog title="Pass it on" description={`To ${page.title}`} request={{ to: page.payTo, amount, memo: MEMO.support(page.creator) }}
+      <PayDialog title="Pass it on" payee={page.title} description={`To ${page.title}`} request={{ to: page.payTo, amount, memo: MEMO.support(page.creator) }}
         onClose={onClose} onPaid={() => {
           if (queue.length === 1) {
             toast('Passed on. Thank you for keeping the loop going.');
