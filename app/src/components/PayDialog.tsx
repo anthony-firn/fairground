@@ -3,10 +3,10 @@
  * exchange, with nothing left in the wallet afterwards (PassThroughPay).
  */
 import { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import { algorandUsdc } from '@core/rails/algorand.ts';
 import { transferProblem, type PaymentRequest, type Transfer } from '@core/rails/rail.ts';
 import { formatUsd } from '@core/pricing.ts';
+import { qrDataUrl } from '@core/qr.ts';
 import { useApp } from '../context.ts';
 import { balance as shown, nowSeconds, usd } from '../lib/format.ts';
 import { pendingPassThrough, useWallet } from '../lib/wallet.ts';
@@ -63,9 +63,7 @@ function Payment({ title, payee, description, request, onPaid, onClose, external
 
   useEffect(() => {
     if (!external) return;
-    let stopped = false;
-    QRCode.toDataURL(link, { margin: 2, width: 440 }).then((value) => { if (!stopped) setQr(value); }, () => undefined);
-    return () => { stopped = true; };
+    try { setQr(qrDataUrl(link)); } catch { /* too long for a QR code: none is shown */ }
   }, [external, link]);
 
   useEffect(() => {

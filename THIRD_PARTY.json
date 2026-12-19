@@ -78,6 +78,31 @@
     "randomx_st.js": "8c066278243e927ead89ce1d1bac3e94ead42fa75f52d3f706e9d5b3135f6599",
     "randomx_st.wasm": "bfd29c57deb0aba258d4781a1653de7dc1ceffca00cd9fc2e9dfa08e5c1432fc"
    }
+  },
+  {
+   "name": "evolve-health qr.mjs",
+   "version": "b6eb8b7ea60c5680fe3bc0c845f23c3694f5cad8",
+   "tier": "T1",
+   "path": "vendor/evolve-health-qr",
+   "used_by": "src/qr.ts (QR codes for payment links in the app)",
+   "upstream": "https://github.com/anthony-firn/evolve-health/blob/b6eb8b7ea60c5680fe3bc0c845f23c3694f5cad8/web/src/lib/qr.mjs",
+   "upstream_commit": "b6eb8b7ea60c5680fe3bc0c845f23c3694f5cad8",
+   "upstream_files": {
+    "qr.mjs": "web/src/lib/qr.mjs"
+   },
+   "licence": "Apache-2.0 (Evolve Health, same author); derived from Project Nayuki's QR Code generator library, MIT (notice in NOTICE)",
+   "local_changes": "none to qr.mjs. qr.d.mts (its TypeScript types) is Fairground's own.",
+   "local_files": {
+    "qr.d.mts": "local"
+   },
+   "provenance": "2026-12-19: qr.mjs equals web/src/lib/qr.mjs at the upstream commit (git blob 16b7504d8925478c4ab61bc0622ba089ca653c5d). Evolve Health tests it module for module against the qrcode npm package's matrices (5 inputs, 4 error levels, 4 masks); test/qr.test.ts repeats 4 of them here.",
+   "reviewer": null,
+   "review_date": null,
+   "review_note": "not yet reviewed line by line here (own code of the same author, 188 lines)",
+   "files_sha256": {
+    "qr.d.mts": "cb2593982b0dd432d7d57409977c409a4be60c453f0b0d64f9e2cbc6b63d4c61",
+    "qr.mjs": "26a2d2714f03b708041dc3b45012690c0ddfc7244dc3efc04d9308ba81951d7b"
+   }
   }
  ]
 }

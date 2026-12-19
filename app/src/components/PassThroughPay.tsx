@@ -4,8 +4,8 @@
  * The payment is saved before checkout; if this sheet closes, PendingPayment finishes it in the background.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import QRCode from 'qrcode';
 import { extraOverCeiling, NO_BALANCE_CEILING, type PassThrough } from '@core/passthrough.ts';
+import { qrDataUrl } from '@core/qr.ts';
 import type { PaymentRequest, Transfer } from '@core/rails/rail.ts';
 import { useApp } from '../context.ts';
 import { usd } from '../lib/format.ts';
@@ -120,9 +120,7 @@ export function PassThroughPay({ title, requests, flexible, payee: payeeProp, on
   }, []);
   useEffect(() => {
     if (!pending || !(showAddress || pending.via === 'transfer')) return;
-    let stopped = false;
-    QRCode.toDataURL(link, { margin: 2, width: 360 }).then((value) => { if (!stopped) setQr(value); }, () => undefined);
-    return () => { stopped = true; };
+    try { setQr(qrDataUrl(link)); } catch { /* too long for a QR code: none is shown */ }
   }, [pending?.via, showAddress, link]);
 
   async function start(via: 'card' | 'transfer') {

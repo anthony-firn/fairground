@@ -1,6 +1,6 @@
 /** Receiving crypto needs no banking provider. New wallets receive ALGO before they can receive native USDC. */
 import { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import { qrDataUrl } from '@core/qr.ts';
 import { USDC_ASSET_ID } from '@core/rails/algorand.ts';
 import { useApp } from '../context.ts';
 import { LOCAL_PILOT } from '../lib/pilot.ts';
@@ -20,10 +20,7 @@ export function CryptoFundingSheet({ onClose }: { onClose: () => void }) {
   const asset = active ? selected ?? 'USDC' : 'ALGO';
   const link = `algorand://${wallet.address}${asset === 'USDC' ? `?asset=${USDC_ASSET_ID}` : ''}`;
   useEffect(() => {
-    let stopped = false;
-    setQr('');
-    QRCode.toDataURL(link, { margin: 2, width: 360 }).then((value) => { if (!stopped) setQr(value); }, () => undefined);
-    return () => { stopped = true; };
+    try { setQr(qrDataUrl(link)); } catch { setQr(''); }
   }, [link]);
   const name = provider === 'coinbase' ? 'Coinbase' : provider === 'kraken' ? 'Kraken' : 'your wallet or exchange';
   const waiting = pendingPassThrough(account);
