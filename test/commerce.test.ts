@@ -4,6 +4,7 @@ import { randomBytes } from '@noble/hashes/utils.js';
 import { finalizeEvent } from 'nostr-tools/pure';
 import {
   canBuy,
+  checkOrders,
   createCredential,
   createListing,
   createReview,
@@ -20,6 +21,7 @@ import {
   parseStore,
   priceMicros,
   reliability,
+  sellerTerms,
   verifyReviews,
   type Order,
 } from '../src/commerce.ts';
@@ -112,8 +114,48 @@ test('an order is paid when transfers with its memo reach the total', async () =
   const lines = [{ listing: 'a', title: 'Burrito', quantity: 1, unitPrice: parseUsd('12.5').toString() }];
   const order: Order = { type: 'fairground/order', orderId, lines, total: orderTotal(lines).toString(), fulfillment: 'pickup', note: '', payTo };
   const t = (amount: string): Transfer => ({ id: 'T1', sender: 'S', receiver: payTo.address, amount: parseUsd(amount), note: MEMO.order(orderId), time: 1 });
-  assert.equal((await orderPayment(order, chain([t('5')]), 0)).complete, false);
-  assert.equal((await orderPayment(order, chain([t('12.5')]), 0)).complete, true);
+  assert.equal((await orderPayment(order, chain([t('5')]), 0, BigInt(order.total))).complete, false);
+  assert.equal((await orderPayment(order, chain([t('12.5')]), 0, BigInt(order.total))).complete, true);
+  assert.equal((await orderPayment(order, chain([t('5'), t('5'), t('5')]), 0, BigInt(order.total))).paid, parseUsd('5'), 'one transfer listed twice counts once');
+});
+
+test('a seller counts an order as paid only at their own address and prices, and each order number once', async () => {
+  const bike = parseListing(fromRelay(createListing(seller.nostrKey, seller.pq, {
+    type: 'item', title: 'Bike', description: 'Road bike', price: { amount: '500', currency: 'USD' }, images: [], categories: [], payTo, fulfillment: ['pickup'],
+  })))!;
+  const terms = sellerTerms([bike], [], [], payTo.address);
+  const buyersOther = { rail: RAIL, address: encodeAddress(randomBytes(32)) };
+  const orderFor = (over: Partial<Order> = {}, unitPrice = priceMicros(bike.price!).toString()): Order => {
+    const lines = [{ listing: bike.address, title: 'Bike', quantity: 1, unitPrice }];
+    return { type: 'fairground/order', orderId: newOrderId(buyer.pubkey).orderId, lines, total: orderTotal(lines).toString(), fulfillment: 'pickup', note: '', payTo, ...over };
+  };
+  const pay = (o: Order, to: string, amount: bigint): Transfer => ({ id: `T-${o.orderId}`, sender: 'B', receiver: to, amount, note: MEMO.order(o.orderId), time: 1 });
+
+  // The buyer names a second wallet of their own and pays it.
+  const selfPaid = orderFor({ payTo: buyersOther });
+  const [a] = checkOrders([selfPaid], terms);
+  assert.equal(a.due, undefined, 'no payment counts for an order that pays someone else');
+  assert.match(a.problems[0], /isn’t yours/);
+
+  // The buyer prices a $500 bike at one micro-dollar and pays that.
+  const cheap = orderFor({}, '1');
+  const [b] = checkOrders([cheap], terms);
+  assert.equal(b.due, parseUsd('500'), 'what is owed comes from the listing, not the order');
+  assert.match(b.problems[0], /priced at \$0\.000001; yours is \$500/);
+  assert.equal((await orderPayment(cheap, chain([pay(cheap, payTo.address, 1n)]), 0, b.due!)).complete, false);
+
+  // The buyer sends a second order with the number of one they already paid.
+  const first = orderFor();
+  const again = { ...orderFor(), orderId: first.orderId };
+  const checks = checkOrders([first, again], terms);
+  assert.deepEqual(checks.map((c) => c.due), [undefined, undefined], 'one payment can’t pay two orders');
+  assert.match(checks[1].problems[0], /used by another order/);
+
+  const honest = orderFor();
+  const [ok] = checkOrders([honest], terms);
+  assert.deepEqual(ok.problems, []);
+  assert.equal((await orderPayment(honest, chain([pay(honest, payTo.address, parseUsd('500'))]), 0, ok.due!)).complete, true);
+  assert.equal(checkOrders([orderFor({ lines: [{ listing: '30402:someone:else', title: 'Bike', quantity: 1, unitPrice: '1' }] })], terms)[0].due, undefined, 'unknown listings can’t be priced');
 });
 
 test('only the paying buyer can attach a review to a payment, once', async () => {

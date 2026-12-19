@@ -290,13 +290,74 @@ export function parseOrderUpdate(json: unknown): OrderUpdate | undefined {
   return { type: u.type, orderId: u.orderId!, status: u.status!, note: u.note ? String(u.note).slice(0, 500) : undefined };
 }
 
-/** Whether the seller has been paid for an order: a transfer to their address with the order's memo, for the total. */
-export async function orderPayment(order: Order, rail: Rail, since: number) {
-  const transfers = await rail.listTransfers({
+/**
+ * What the seller has been paid for an order: transfers to the order's address with its memo, each counted once.
+ * `due` is what the seller is owed; take it from `checkOrders`, never from the buyer's own total.
+ */
+export async function orderPayment(order: Order, rail: Rail, since: number, due: bigint) {
+  const listed = await rail.listTransfers({
     address: order.payTo.address, role: 'receiver', notePrefix: MEMO.order(order.orderId), from: since - 86400, to: now() + 600,
   });
-  const paid = transfers.filter((t) => t.note === MEMO.order(order.orderId)).reduce((s, t) => s + t.amount, 0n);
-  return { paid, complete: paid >= BigInt(order.total), transfers };
+  const transfers = [...new Map(listed.filter((t) => t.note === MEMO.order(order.orderId)).map((t) => [t.id, t])).values()];
+  const paid = transfers.reduce((s, t) => s + t.amount, 0n);
+  return { paid, complete: paid >= due, transfers };
+}
+
+/** What a seller published or sent: where they are paid, and their price per unit for each listing they sell. */
+export interface SellerTerms {
+  addresses: string[];
+  /** Micro-dollars per unit, by listing address. */
+  prices: Map<string, bigint>;
+}
+
+/**
+ * A seller's terms from their own listings (newest first) and store, the quotes they sent and their payout address.
+ * Only the seller wrote any of these, so an order can be checked against them.
+ */
+export function sellerTerms(listings: Listing[], stores: Store[], quotes: Quote[], payout = ''): SellerTerms {
+  const addresses = [payout, ...listings.map((l) => l.payTo?.address ?? ''), ...stores.map((s) => s.payTo.address), ...quotes.map((q) => q.payTo.address)];
+  const prices = new Map<string, bigint>();
+  for (const l of listings) if (l.price?.currency === 'USD' && !prices.has(l.address)) prices.set(l.address, priceMicros(l.price));
+  for (const q of quotes) {
+    const p = prices.get(q.listing);
+    if (p === undefined || BigInt(q.amount) < p) prices.set(q.listing, BigInt(q.amount));
+  }
+  return { addresses: [...new Set(addresses.filter(Boolean))], prices };
+}
+
+export interface OrderCheck {
+  order: Order;
+  /** What the seller is owed at their own prices; undefined when no payment can count for this order. */
+  due?: bigint;
+  problems: string[];
+}
+
+/**
+ * Incoming orders judged by the seller's own terms, not the buyer's copy of them: an order must ask to be paid at one
+ * of the seller's addresses, every line must be one of their listings or quotes, and its order number must belong to
+ * one order only, since a payment memo can count for one order.
+ */
+export function checkOrders(orders: Order[], terms: SellerTerms): OrderCheck[] {
+  const uses = new Map<string, number>();
+  for (const o of orders) uses.set(o.orderId, (uses.get(o.orderId) ?? 0) + 1);
+  return orders.map((order) => {
+    const problems: string[] = [];
+    const ours = terms.addresses.includes(order.payTo.address);
+    if (!ours) problems.push('It asks to be paid at an address that isn’t yours.');
+    if (uses.get(order.orderId)! > 1) problems.push('Its order number is used by another order too, so no payment can be matched to it.');
+    let due: bigint | undefined = 0n;
+    for (const l of order.lines) {
+      const price = terms.prices.get(l.listing);
+      if (price === undefined) {
+        problems.push(`“${l.title}” isn’t one of your listings or quotes.`);
+        due = undefined;
+        continue;
+      }
+      if (BigInt(l.unitPrice) !== price) problems.push(`“${l.title}” is priced at $${formatUsd(BigInt(l.unitPrice))}; yours is $${formatUsd(price)}.`);
+      if (due !== undefined) due += price * BigInt(l.quantity);
+    }
+    return { order, due: ours && uses.get(order.orderId) === 1 ? due : undefined, problems };
+  });
 }
 
 export interface ReviewInput {

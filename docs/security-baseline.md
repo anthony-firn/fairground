@@ -75,6 +75,11 @@ A code-reading audit found the problems below; each fix has a test that shows th
 - Campaign rows (`app/src/screens/Campaigns.tsx`) show and pay only an acceptance and a read that pass `checkDeal`
   (`validDeal` in `src/sponsorship.ts`): by the creator the offer was made to, post-quantum signed, before the
   deadline. Anyone else's acceptance or read for the same offer is left out, and Pay names who it pays.
+- A seller's incoming order counts as paid only when it asks to be paid at one of the seller's own addresses
+  (payout address, their listings, store or quotes), for at least the seller's own prices (`checkOrders` in
+  `src/commerce.ts`), and its order number belongs to no other order. Each transfer is counted once. Before, a buyer
+  could pay a second wallet of their own, price a $500 item at one micro-dollar, or reuse a paid order's number, and
+  the seller saw "Paid, confirmed on the chain".
 
 ## Direction for later work
 

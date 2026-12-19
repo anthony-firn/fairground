@@ -5,19 +5,31 @@
  */
 import { useEffect, useState } from 'react';
 import {
+  checkOrders,
   createReview,
   orderPayment,
+  parseListing,
   parseOrder,
   parseOrderUpdate,
+  parseQuote,
+  parseStore,
+  sellerTerms,
+  type Listing,
   type Order,
+  type OrderCheck,
   type OrderStatus,
+  type Quote,
+  type Store,
 } from '@core/commerce.ts';
+import { KIND } from '@core/kinds.ts';
 import { algorandUsdc, RAIL } from '@core/rails/algorand.ts';
 import { Field, Name, Segmented, Sheet, TopBar } from '../components/ui.tsx';
 import { DonationSheet } from '../components/DonationSheet.tsx';
 import { useApp } from '../context.ts';
+import { payoutAddress } from '../lib/data.ts';
 import { sendMessage, useMessages, type Message } from '../lib/dm.ts';
 import { timeAgo, usd } from '../lib/format.ts';
+import { useEvents } from '../lib/hooks.ts';
 import { publish } from '../lib/net.ts';
 import { load, save } from '../lib/storage.ts';
 import type { StoredOrder } from './Market.tsx';
@@ -84,14 +96,18 @@ function Buying() {
   );
 }
 
-function IncomingOrder({ order, buyer, at, messages }: { order: Order; buyer: string; at: number; messages: Message[] }) {
+/** One incoming order. `check` (undefined while the seller's own listings load) decides what a payment must be. */
+function IncomingOrder({ order, check, buyer, at, messages }: { order: Order; check?: OrderCheck; buyer: string; at: number; messages: Message[] }) {
   const { account, toast } = useApp();
   const [paid, setPaid] = useState<bigint>();
   const [donating, setDonating] = useState(false);
   const status = latestStatus(messages, order.orderId, account.pubkey);
+  const due = check?.due;
   useEffect(() => {
-    orderPayment(order, algorandUsdc, at).then((p) => setPaid(p.paid), () => undefined);
-  }, [order, at]);
+    if (due === undefined) return;
+    orderPayment(order, algorandUsdc, at, due).then((p) => setPaid(p.paid), () => undefined);
+  }, [order, at, due]);
+  const complete = due !== undefined && paid !== undefined && paid >= due;
   async function update(next: OrderStatus) {
     try {
       await sendMessage(account, buyer, `Your order is ${STATUS_LABELS[next].toLowerCase()}.`, { type: 'fairground/order-status', orderId: order.orderId, status: next });
@@ -107,12 +123,14 @@ function IncomingOrder({ order, buyer, at, messages }: { order: Order; buyer: st
       {order.lines.map((l) => <span key={l.listing} className="small">{l.quantity}× {l.title}</span>)}
       <span className="small">{usd(BigInt(order.total))} · {order.fulfillment} · {timeAgo(at)}</span>
       {order.note && <p className="small" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{order.note}</p>}
-      <span className={`small ${paid !== undefined && paid >= BigInt(order.total) ? 'good' : 'warn'}`}>
-        {paid === undefined ? 'Checking payment…' : paid >= BigInt(order.total) ? `Paid ${usd(paid)}, confirmed on the chain` : paid > 0n ? `Partly paid: ${usd(paid)}` : 'Not paid yet'}
+      {check && check.problems.length > 0 && <p className="small bad" style={{ margin: 0 }}>{check.problems.join(' ')}</p>}
+      <span className={`small ${complete ? 'good' : 'warn'}`}>
+        {!check ? 'Checking payment…' : due === undefined ? 'No payment can count for this order. Don’t hand anything over on it.'
+          : paid === undefined ? 'Checking payment…' : complete ? `Paid ${usd(paid)}, confirmed on the chain` : paid > 0n ? `Partly paid: ${usd(paid)} of ${usd(due)}` : 'Not paid yet'}
       </span>
       <div className="row wrap">
         {nextSteps.map((s) => <button key={s} type="button" className={`btn small${s === 'declined' ? '' : ' primary'}`} onClick={() => update(s)}>{STATUS_LABELS[s]}</button>)}
-        {paid !== undefined && paid >= BigInt(order.total) && status === 'completed' && <button type="button" className="btn small" onClick={() => setDonating(true)}>Give a little back</button>}
+        {complete && status === 'completed' && <button type="button" className="btn small" onClick={() => setDonating(true)}>Give a little back</button>}
       </div>
       {donating && paid && <DonationSheet amount={paid} onClose={() => setDonating(false)} />}
     </div>
@@ -122,12 +140,22 @@ function IncomingOrder({ order, buyer, at, messages }: { order: Order; buyer: st
 function Selling() {
   const { account } = useApp();
   const messages = useMessages();
+  // Orders are checked against what the seller published or sent, never the buyer's copy (checkOrders).
+  const listings = useEvents({ kinds: [KIND.listing], authors: [account.pubkey], limit: 200 });
+  const stores = useEvents({ kinds: [KIND.store], authors: [account.pubkey], limit: 5 });
   const incoming = messages.filter((m) => m.to === account.pubkey && m.from !== account.pubkey)
     .map((m) => ({ m, order: parseOrder(m.data) }))
     .filter((x): x is { m: Message; order: Order } => !!x.order && x.order.payTo.rail === RAIL)
     .reverse();
   if (!incoming.length) return <p className="muted center">No orders yet. Keep the app open to see new ones as they arrive.</p>;
-  return <>{incoming.map(({ m, order }) => <IncomingOrder key={order.orderId} order={order} buyer={m.from} at={m.at} messages={messages} />)}</>;
+  const terms = sellerTerms(
+    listings.events.map((e) => parseListing(e)).filter((l): l is Listing => !!l),
+    stores.events.map((e) => parseStore(e, () => undefined)).filter((s): s is Store => !!s),
+    messages.filter((m) => m.from === account.pubkey).map((m) => parseQuote(m.data)).filter((q): q is Quote => !!q && q.payTo.rail === RAIL),
+    payoutAddress(),
+  );
+  const checks = listings.loading || stores.loading ? [] : checkOrders(incoming.map((x) => x.order), terms);
+  return <>{incoming.map(({ m, order }, i) => <IncomingOrder key={m.id} order={order} check={checks[i]} buyer={m.from} at={m.at} messages={messages} />)}</>;
 }
 
 export function Orders() {
