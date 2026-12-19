@@ -70,16 +70,23 @@ modify signed hosting examples. Run `python3 tools/test_legal.py` and
 
 ## December 19, 2026 audit fixes
 
-A code-reading audit found the problems below; each fix has a test that shows the attack.
+A code-reading audit found the problems below. Each fix has a test of the shared code that shows the attack, except
+the Android backup rules and the index signing workflow, which are configuration and have none. How the app's screens
+use that code is checked only by reading their source, apart from vault sync, whose test loads the app module.
 
 - Campaign rows (`app/src/screens/Campaigns.tsx`) show and pay only an acceptance and a read that pass `checkDeal`
   (`validDeal` in `src/sponsorship.ts`): by the creator the offer was made to, post-quantum signed, before the
-  deadline. Anyone else's acceptance or read for the same offer is left out, and Pay names who it pays.
-- A seller's incoming order counts as paid only when it asks to be paid at one of the seller's own addresses
-  (payout address, their listings, store or quotes), for at least the seller's own prices (`checkOrders` in
-  `src/commerce.ts`), and its order number belongs to no other order. Each transfer is counted once. Before, a buyer
-  could pay a second wallet of their own, price a $500 item at one micro-dollar, or reuse a paid order's number, and
-  the seller saw "Paid, confirmed on the chain".
+  deadline. Anyone else's acceptance or read for the same offer is left out, and Pay names who it pays. Once the
+  advertiser has a receipt for one of the creator's acceptances, that one stays shown, so a second acceptance can't
+  bring Pay back.
+- A seller's incoming order counts as paid only when it asks to be paid at one of the seller's own addresses (payout
+  address, their listings, store or quotes), for at least the seller's own prices (`checkOrders` in
+  `src/commerce.ts`), and its order number is its own. Each transfer is counted once. Before, a buyer could pay a
+  second wallet of their own, price a $500 item at one micro-dollar, or reuse a paid order's number, and the seller
+  saw "Paid, confirmed on the chain". An order carries the nonce behind its number, so a copy of a paid order's public
+  number sent by someone else counts for nothing and doesn't block the real order; orders from older apps without a
+  nonce count only when no other order uses their number. A quote prices only orders from the person it was sent to.
+  An order for a listing the seller's app can't find is shown as unchecked, not refused.
 - Network parameters from the Algorand node are refused unless they name mainnet (genesis id and hash) and ask for at
   most 10,000 microALGO per transaction (`MAX_FEE` in `src/wallet.ts`, 10x the minimum fee). Before, a node could
   make every payment, opt-in and pass-through transaction burn the ALGO balance as fees.
@@ -88,30 +95,34 @@ A code-reading audit found the problems below; each fix has a test that shows th
   (March 2026) and about $3.5 (June 2019). It stops a compromised router API from taking a deposit for next to nothing
   (before, a quote of 10 micro-dollars for 10 ALGO passed every check); it does not detect a worse-than-market price
   inside the band. A second live price source, such as a pool read from algod, would tighten it.
-- The podcast gateway is no longer an open proxy (`src/gateway.ts`). Stitched downloads fetch only from public HTTPS
-  hosts on the default port (loopback, private, link-local, carrier-grade NAT, multicast, single-label and local
-  names refused), check every redirect hop (three at most), accept only audio or `application/octet-stream`
-  responses, stitch at most 500 MB of episode and twelve reads of up to 10 MB, refuse negative or endless byte
-  ranges, and read at most 10 MB into a file to throw away when its host ignores Range (`discardBytes`). Each creator key has a daily stitched-byte budget per gateway instance (10 GB by default,
+- The podcast gateway fetches only what stitching needs (`src/gateway.ts`). It still fetches public HTTPS audio that
+  any member names in their own signed events, so it is a bounded fetcher, not a closed one. Stitched downloads fetch
+  only from public HTTPS hosts on the default port (loopback, private, link-local, carrier-grade NAT, multicast,
+  single-label and local names refused), check every redirect hop (three at most), accept only audio or
+  `application/octet-stream` responses, stitch at most 500 MB of episode and twelve reads of up to 10 MB, refuse
+  negative or endless byte ranges, and read at most 10 MB into a file to throw away when its host ignores Range
+  (`discardBytes`). Each creator key has a daily stitched-byte budget per gateway instance (10 GB by default,
   `dailyStitchBytes`), shared by all its shows and charged for the bytes actually streamed; past it, downloads
-  redirect to the creator's file. A read plays only when its whole deal passes `checkDeal`, so a
-  creator can no longer label reads with an offer the advertiser didn't sign. Not covered: a public name that
-  resolves to a private address (edge platforms have no DNS lookup), and per-IP rate limits, which are left to the
-  hosting platform.
+  redirect to the creator's file. A read plays only when its whole deal passes `checkDeal`, so a creator can no longer
+  label reads with an offer the advertiser didn't sign. Not covered: a public name that resolves to a private address
+  (edge platforms have no DNS lookup), and per-IP rate limits, which are left to the hosting platform.
 - Adding a passkey (or recovery code) gives the vault a new data key (`newVaultKey` in `src/vault.ts`). Before, the
   key never changed, so anyone who had saved a password-only version could, with the password, decrypt every later
   version too. A vault can now require the passkey from sign-up, so no password-only copy is ever published. Another
-  device that was signed in before the passkey was added no longer republishes a password-only vault: sync stops
-  there until it signs in again. Remaining limit: versions published before the passkey stay openable with the old
-  password and hold the account key (and so the wallet key) as it was; only new account keys remove that.
+  device that was signed in before the passkey was added checks the vault before each backup and, finding it
+  re-keyed, stops backing up and says so (Account screen and a message) instead of publishing a password-only
+  version. Remaining limits: that check and the write are two steps, so if the other device read the vault just
+  before the passkey was added, one password-only version can still land after it; and versions published before the
+  passkey stay openable with the old password and hold the account key (and so the wallet key) as it was; only new
+  account keys remove that.
 - Index values: clients refuse a value for a month still to come (as of the payment, when checking one), a value
   further from BLS's 317.671 for January 2025 than 1% for each month in between (`INDEX_ANCHORS`), and a value that
   moves more than 3% a month from the last accepted one, either way, where a gap counts as three months at most
-  (`resolvedValues` in `src/pricing.ts`). Before, a stolen publisher key could sign 100 times the CPI for a first or
-  new month, or contradict its own earlier months to stretch the gap, and every indexed price followed. A payment
-  check takes both index values as they stood when the payment confirmed. The publisher refuses to sign a value
-  outside these bounds. Limits: within them a stolen key can still move prices (up to 9% in one step), and an index
-  other than US CPI-U has no bound on its first value.
+  (`resolvedValues` in `src/pricing.ts`). Before, a stolen publisher key could sign 100 times the CPI for a first or new month, or
+  contradict its own earlier months to stretch the gap, and every indexed price followed. A payment check takes both
+  index values as they stood when the payment confirmed. The publisher refuses to sign a value outside these bounds.
+  Limits: within them a stolen key can still move prices (up to 9% in one step), and an index other than US CPI-U
+  has no bound on its first value.
   The signing workflow pins its actions by commit and installs with `npm ci --ignore-scripts` and no shared cache,
   so no dependency code runs at install time in the job that holds `FAIRGROUND_INDEX_KEY`. CI pins the same actions.
 - The gateway answers `/health` from a 30-second cache, so anyone polling it no longer opens a connection to every
@@ -130,6 +141,17 @@ A code-reading audit found the problems below; each fix has a test that shows th
   Development builds still take any relay, and the Relays screen is unchanged.
 - Android: `allowBackup="false"` and data extraction rules that exclude all app data from cloud backup and
   device-to-device transfer, so the WebView storage holding the account and wallet keys is not copied off the phone.
+
+Known limits found in review and not fixed:
+
+- Open redirect: a download with no reads to stitch answers with a redirect to the audio URL in the creator's signed
+  episode (`plain` in `createGateway`, `src/gateway.ts`). Any member can publish a show, and the URL only has to start
+  with `https://`, so a gateway link can send a listener to any HTTPS page.
+- Vault replacement with the password alone: the key that publishes the vault comes from the username and password
+  only (`deriveCredentials` in `src/vault.ts`), even when a passkey is required to open it. Someone who learns the
+  password can't read the account, but can publish a replacement vault: a password-only one that the next password
+  sign-in on a new device would open as if it were the account, or one that hides the real vault. Signed-in devices
+  notice the changed vault and stop backing up. Keep the password strong even with a passkey.
 
 ## Direction for later work
 
