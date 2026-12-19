@@ -17,7 +17,7 @@ money. Payments are optional and real (USDC on Algorand); use small amounts whil
 - **Posts are signed events on relays.** Fairground uses Nostr's event format and relays, which anyone can run, but
   shows only Fairground accounts. The app is a static site; the same code ships as the iOS and Android apps.
 - **Ranking happens on the reader's device.** A small embedding model in the browser learns from likes and reading
-  time, every post can show why it is there, and nothing about a reader's reading leaves the device.
+  time, every post can show why it is there, and the reading signals it learns from stay on the device.
 - **Deals are signed records.** A sponsorship is four signed events (offer, acceptance, the `#ad` post and the payment
   receipt), each with a post-quantum ML-DSA-65 signature next to Nostr's Schnorr signature.
 - **Money moves wallet to wallet.** A payment goes straight from the payer's wallet to the recipient's, in USDC on
@@ -63,7 +63,9 @@ Creators own their identity and audience: there's no account to be banned from a
 
 Recipes are plain data, so they can be shared, forked and safely run from anyone, and every post shows why it's there.
 The default ranks with a small embedding model that runs in the browser (Transformers.js, about 23 MB, downloaded
-once); readers can switch to their own Ollama model or turn AI off. Nothing about their reading leaves the device.
+once); readers can switch to their own Ollama model or turn AI off. The likes and reading time the ranking learns from
+stay on the device. Images and videos in posts load from wherever their posters host them, so those hosts see the
+reader's IP address and when they looked.
 
 **Sponsorships are four signed events:** an advertiser's offer, the creator's acceptance, the creator's post (disclosed
 with `#ad`) and the advertiser's payment receipt. The acceptance pins and embeds the exact offer, so terms can't change
