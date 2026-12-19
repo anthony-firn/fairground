@@ -17,6 +17,7 @@ import { KIND } from './kinds.ts';
 import { MEMO } from './memos.ts';
 import { signHybrid, verifyHybrid, type KeyLookup, type PqKeys } from './pq.ts';
 import { formatUsd, parseUsd } from './pricing.ts';
+import { payableAddress } from './rails/index.ts';
 import type { Rail } from './rails/rail.ts';
 import { now, tag, tagValue } from './tags.ts';
 
@@ -134,7 +135,7 @@ export function parseListing(ev: Event, pqKeyOf: KeyLookup = () => undefined): L
     categories: ev.tags.filter((t) => t[0] === 't' && t[1]).map((t) => t[1].toLowerCase()),
     location: tagValue(ev, 'location')?.slice(0, 120),
     geohash: geohashes.sort((a, b) => b.length - a.length)[0],
-    payTo: rail && address ? { rail, address } : undefined,
+    payTo: payableAddress(rail, address) ? { rail, address } : undefined,
     fulfillment: (tag(ev, 'fulfillment')?.slice(1) ?? []) as Fulfillment[],
     store: ev.tags.find((t) => t[0] === 'a' && t[1]?.startsWith(`${KIND.store}:`))?.[1],
     status: tagValue(ev, 'status') === 'sold' ? 'sold' : 'active',
@@ -203,7 +204,7 @@ export function parseStore(ev: Event, pqKeyOf: KeyLookup): Store | undefined {
   const slug = tagValue(ev, 'd');
   const kind = tagValue(ev, 'type') as StoreKind;
   const [, rail, address] = tag(ev, 'payto') ?? [];
-  if (!name || slug === undefined || !['shop', 'restaurant', 'services'].includes(kind) || !rail || !address) return undefined;
+  if (!name || slug === undefined || !['shop', 'restaurant', 'services'].includes(kind) || !payableAddress(rail, address)) return undefined;
   const key = pqKeyOf(ev.pubkey);
   const geohash = ev.tags.filter((t) => t[0] === 'g' && isGeohash(t[1] ?? '')).map((t) => t[1]).sort((a, b) => b.length - a.length)[0];
   return {
@@ -541,6 +542,6 @@ export interface Quote {
 export function parseQuote(json: unknown): Quote | undefined {
   const q = json as Partial<Quote> | null;
   if (!q || q.type !== 'fairground/quote' || typeof q.listing !== 'string' || typeof q.title !== 'string') return undefined;
-  if (!/^[1-9]\d*$/.test(q.amount ?? '') || !q.payTo?.rail || !q.payTo.address) return undefined;
-  return { type: q.type, listing: q.listing, title: q.title.slice(0, 200), amount: q.amount!, payTo: q.payTo, note: q.note ? String(q.note).slice(0, 1000) : undefined };
+  if (!/^[1-9]\d*$/.test(q.amount ?? '') || !payableAddress(q.payTo?.rail, q.payTo?.address)) return undefined;
+  return { type: q.type, listing: q.listing, title: q.title.slice(0, 200), amount: q.amount!, payTo: { rail: q.payTo!.rail, address: q.payTo!.address }, note: q.note ? String(q.note).slice(0, 1000) : undefined };
 }

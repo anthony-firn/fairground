@@ -205,3 +205,16 @@ test('quotes for requests are validated', async () => {
   assert.equal(parseQuote({ ...quote, amount: '0' }), undefined);
   assert.equal(parseQuote({ ...quote, payTo: undefined }), undefined);
 });
+
+test('a malformed payment address makes a listing, store or quote unpayable instead of breaking the payment sheet', async () => {
+  const { parseQuote } = await import('../src/commerce.ts');
+  const bad = { rail: RAIL, address: 'NOT-AN-ALGORAND-ADDRESS' };
+  const listing = parseListing(fromRelay(createListing(seller.nostrKey, seller.pq, {
+    type: 'item', title: 'Lamp', description: 'Brass', price: { amount: '40', currency: 'USD' }, images: [], categories: [], payTo: bad, fulfillment: ['pickup'],
+  })), pqKeyOf)!;
+  assert.equal(listing.payTo, undefined);
+  assert.equal(canBuy(listing), false);
+  assert.equal(parseStore(fromRelay(createStore(seller.nostrKey, seller.pq, { slug: 'store', kind: 'shop', name: 'Lamps', about: '', fulfillment: ['pickup'], payTo: bad, open: true })), pqKeyOf), undefined);
+  assert.equal(parseQuote({ type: 'fairground/quote', listing: 'a', title: 'Ride', amount: '5000000', payTo: bad }), undefined);
+  assert.ok(parseQuote({ type: 'fairground/quote', listing: 'a', title: 'Ride', amount: '5000000', payTo }));
+});

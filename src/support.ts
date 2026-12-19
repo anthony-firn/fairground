@@ -12,6 +12,7 @@ import { KIND } from './kinds.ts';
 import { signHybrid, verifyHybrid, type KeyLookup, type PqKeys } from './pq.ts';
 import { isPeriod, type IndexedPrice } from './pricing.ts';
 import { MEMO } from './memos.ts';
+import { payableAddress } from './rails/index.ts';
 import type { Rail, Transfer } from './rails/rail.ts';
 import { now, tag, tagValue } from './tags.ts';
 
@@ -54,7 +55,7 @@ export function parseSupportPage(ev: Event, pqKeyOf: KeyLookup): SupportPage | u
   const [, rail, payTo] = tag(ev, 'payto') ?? [];
   const title = tagValue(ev, 'title');
   const goal = tagValue(ev, 'goal');
-  if (!title || !rail || !payTo || !index || currency !== 'USD' || !isPeriod(basePeriod)) return undefined;
+  if (!title || !payableAddress(rail, payTo) || !index || currency !== 'USD' || !isPeriod(basePeriod)) return undefined;
   if (!/^[1-9]\d*$/.test(amount) || (goal !== undefined && !/^[1-9]\d*$/.test(goal))) return undefined;
   return {
     event: ev,

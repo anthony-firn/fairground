@@ -113,6 +113,8 @@ A code-reading audit found the problems below; each fix has a test that shows th
   clients by /64, so rotating addresses inside one allocation no longer evades its limit or fills its table. Not
   done: rate limits inside the gateway for feed requests with made-up show names (each still queries the relays
   once per cache period), and the same /64 change in the site's edge function copy.
+- Payment addresses are checked when listings, stores, quotes, support pages and relay payouts are read, so a
+  malformed `payto` makes them unpayable instead of breaking the payment sheet.
 
 ## Direction for later work
 

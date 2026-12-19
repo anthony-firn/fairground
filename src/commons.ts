@@ -17,6 +17,7 @@ import type { Event } from 'nostr-tools/pure';
 import { KIND } from './kinds.ts';
 import { MEMO, normalizeRelayUrl } from './memos.ts';
 import { signHybrid, verifyHybrid, type KeyLookup, type PqKeys } from './pq.ts';
+import { payableAddress } from './rails/index.ts';
 import type { Rail, Transfer } from './rails/rail.ts';
 import { periodBounds, previousPeriod } from './support.ts';
 import { byTime, now, tag, tagValue } from './tags.ts';
@@ -62,7 +63,7 @@ export function parseRelayPayout(ev: Event, pqKeyOf: KeyLookup): RelayPayout | u
   } catch {
     return undefined;
   }
-  if (!rail || !payTo || !relays.length || !validPercent(passOn)) return undefined;
+  if (!payableAddress(rail, payTo) || !relays.length || !validPercent(passOn)) return undefined;
   return { event: ev, operator: ev.pubkey, relays, rail, payTo, passOn, message: ev.content };
 }
 
