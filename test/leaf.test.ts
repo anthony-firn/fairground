@@ -578,6 +578,7 @@ test('leaf page: a funded wallet marks the account used and keeps it; an unread 
   await page.wallet(localAccount(page).wallet, 5n);
   assert.equal(offer(page).decision, 'keep');
   assert.equal(offer(page).device.used, true);
+  assert.equal(offer(page).changed, false, "the page's own mark is not a change from elsewhere");
   assert.equal(used(), '"1"');
 
   store.clear();

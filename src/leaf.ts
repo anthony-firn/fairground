@@ -286,7 +286,7 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
       // A funded wallet here is wallet activity: the account counts as used from now on.
       if (side === 'local' && typeof balance === 'object' && balance.algo > 0n) {
         device.markUsed();
-        refresh(device.read(), false);
+        ownUse(device.read());
       }
     };
     device.balance(address).then(settle, () => settle('unavailable'));
@@ -314,7 +314,7 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     const now = device.read();
     const write = action === 'ask-erase' ? 'erase' : action;
     if (!mayProceed(write, view.device, now, view.wallets.local, req)) return refresh(now, true);
-    if (action === 'ask-erase') return confirm(req);
+    if (action === 'ask-erase') return confirm();
     // This click writes and replies: no other click, double click or message can from here on.
     finished = true;
     if (action === 'same') {
@@ -329,14 +329,27 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     reply(req, 'error', kept ? 'kept-existing' : 'storage-failed');
   }
 
+  /**
+   * This page just marked the shown account used: shows the flag as its own doing, without the "changed" notice, and
+   * anything else that differs as a change. True when the device is otherwise as shown.
+   */
+  function ownUse(now: Device): boolean {
+    if (view.at !== 'offer' || !request) return false;
+    if (!sameDevice({ ...view.device, used: true }, now)) {
+      refresh(now, true);
+      return false;
+    }
+    show({ ...view, device: now, decision: conflict(now, view.wallets.local, request) });
+    return true;
+  }
+
   /** Shows the second confirmation with the shown account's backup code. Showing the code marks the account used. */
-  function confirm(req: LeafRequest) {
+  function confirm() {
     if (view.at !== 'offer' || typeof view.device.account !== 'object') return;
-    device.markUsed();
-    const now = device.read();
     const code = device.backupCode(view.device.account);
-    if (!code || !sameAccount(view.device, now)) return refresh(now, true);
-    show({ ...view, device: now, decision: conflict(now, view.wallets.local, req), confirm: { code, saved: false } });
+    if (!code) return refresh(device.read(), true);
+    device.markUsed();
+    if (ownUse(device.read()) && view.at === 'offer') show({ ...view, confirm: { code, saved: false } });
   }
 
   function finish(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: LeafError | null) {
