@@ -1,0 +1,6 @@
+# The exact Rust for crates/fund-policy, so its committed wasm (src/generated/fundPolicyWasm.ts) rebuilds
+# byte for byte. rustup follows this file in this checkout; CI installs it with `rustup toolchain install`.
+[toolchain]
+channel = "1.91.1"
+profile = "minimal"
+targets = ["wasm32-unknown-unknown"]

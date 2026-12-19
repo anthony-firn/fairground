@@ -2,9 +2,11 @@
 from pathlib import Path
 import hashlib
 import subprocess
+import tomllib
 
 root = Path(__file__).resolve().parents[1]
-subprocess.run(['cargo', '+1.91.1', 'build', '--manifest-path', str(root/'crates/fund-policy/Cargo.toml'),
+rust = tomllib.loads((root/'rust-toolchain.toml').read_text())['toolchain']['channel']
+subprocess.run(['cargo', f'+{rust}', 'build', '--manifest-path', str(root/'crates/fund-policy/Cargo.toml'),
                 '--locked', '--release', '--target', 'wasm32-unknown-unknown'], check=True)
 wasm = (root/'crates/fund-policy/target/wasm32-unknown-unknown/release/fairground_fund_policy.wasm').read_bytes()
 out = root/'src/generated/fundPolicyWasm.ts'

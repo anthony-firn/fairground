@@ -12,7 +12,7 @@ jobs:
   # Without the publisher key there is nothing to sign: say so and finish green instead of failing every run.
   # Only whether the secret is set is read here, never its value.
   key:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       present: ${{ steps.check.outputs.present }}
     steps:
@@ -28,7 +28,7 @@ jobs:
   publish:
     needs: key
     if: needs.key.outputs.present == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       # Pinned by commit: this job holds the publisher's signing key.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
