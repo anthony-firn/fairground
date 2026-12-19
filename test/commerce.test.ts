@@ -25,6 +25,7 @@ import {
   sellerTerms,
   verifyReviews,
   type Order,
+  type Quote,
 } from '../src/commerce.ts';
 import { encodeGeohash, geohashTags } from '../src/geohash.ts';
 import { KIND } from '../src/kinds.ts';
@@ -182,6 +183,25 @@ test('someone who copies a paid order number from the public memo can not take t
   // The app sends the nonce with every order it places.
   const market = readFileSync(new URL('../app/src/screens/Market.tsx', import.meta.url), 'utf8');
   assert.equal(market.match(/type: 'fairground\/order', orderId, nonce,/g)?.length, 2);
+});
+
+test('a quote prices only orders from the person it was sent to', () => {
+  const quote: Quote = { type: 'fairground/quote', listing: bike.address, title: 'Bike', amount: parseUsd('50').toString(), payTo };
+  const terms = sellerTerms([bike], [], [{ quote, to: buyer.pubkey }], payTo.address);
+  const atQuote = (who: typeof buyer, listing = bike.address) => {
+    const lines = [{ listing, title: 'Bike', quantity: 1, unitPrice: quote.amount }];
+    const order: Order = { type: 'fairground/order', ...newOrderId(who.pubkey), lines, total: quote.amount, fulfillment: 'pickup', note: '', payTo };
+    return { order, from: who.pubkey };
+  };
+  assert.equal(checkOrders([atQuote(buyer)], terms)[0].due, parseUsd('50'), 'the person quoted pays the quote');
+  const [other] = checkOrders([atQuote(stranger)], terms);
+  assert.equal(other.due, parseUsd('500'), 'anyone else owes the listed price');
+  assert.match(other.problems.join(' '), /priced at \$50\.00; yours is \$500\.00/);
+  // A quote for someone's request (not one of the seller's listings) prices nothing for anyone else.
+  const ride = sellerTerms([], [], [{ quote: { ...quote, listing: '30402:requester:ride' }, to: buyer.pubkey }], payTo.address);
+  assert.equal(checkOrders([atQuote(buyer, '30402:requester:ride')], ride)[0].due, parseUsd('50'));
+  assert.equal(checkOrders([atQuote(stranger, '30402:requester:ride')], ride)[0].due, undefined);
+  assert.match(readFileSync(new URL('../app/src/screens/Orders.tsx', import.meta.url), 'utf8'), /\(\{ quote: parseQuote\(m\.data\), to: m\.to \}\)/);
 });
 
 test('only the paying buyer can attach a review to a payment, once', async () => {

@@ -546,7 +546,7 @@ structured data in a `["fairground", <json>]` tag:
 
 `orderId = sha256("<buyer pubkey>:<nonce>")`, and the payment memo is `fairground:order:<orderId>`. The seller counts
 an order whose nonce gives its `orderId` for the message's sender as that number's order; copies of the number from
-anyone else count for nothing.
+anyone else count for nothing. A quote prices only orders from the person it was sent to.
 
 ## Review (3479)
 

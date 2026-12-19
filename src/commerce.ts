@@ -317,21 +317,40 @@ export interface SellerTerms {
   addresses: string[];
   /** Micro-dollars per unit, by listing address. */
   prices: Map<string, bigint>;
+  /** Quoted micro-dollars, by the buyer each quote was sent to, then by listing address. */
+  quoted: Map<string, Map<string, bigint>>;
+}
+
+/** A quote as the seller sent it: `to` is who received it. */
+export interface SentQuote {
+  quote: Quote;
+  to: string;
 }
 
 /**
  * A seller's terms from their own listings (newest first) and store, the quotes they sent and their payout address.
- * Only the seller wrote any of these, so an order can be checked against them.
+ * Only the seller wrote any of these, so an order can be checked against them. A quote prices only orders from the
+ * person it was sent to.
  */
-export function sellerTerms(listings: Listing[], stores: Store[], quotes: Quote[], payout = ''): SellerTerms {
-  const addresses = [payout, ...listings.map((l) => l.payTo?.address ?? ''), ...stores.map((s) => s.payTo.address), ...quotes.map((q) => q.payTo.address)];
+export function sellerTerms(listings: Listing[], stores: Store[], quotes: SentQuote[], payout = ''): SellerTerms {
+  const addresses = [payout, ...listings.map((l) => l.payTo?.address ?? ''), ...stores.map((s) => s.payTo.address), ...quotes.map((q) => q.quote.payTo.address)];
   const prices = new Map<string, bigint>();
   for (const l of listings) if (l.price?.currency === 'USD' && !prices.has(l.address)) prices.set(l.address, priceMicros(l.price));
-  for (const q of quotes) {
-    const p = prices.get(q.listing);
-    if (p === undefined || BigInt(q.amount) < p) prices.set(q.listing, BigInt(q.amount));
+  const quoted = new Map<string, Map<string, bigint>>();
+  for (const { quote, to } of quotes) {
+    const theirs = quoted.get(to) ?? new Map<string, bigint>();
+    const p = theirs.get(quote.listing);
+    if (p === undefined || BigInt(quote.amount) < p) theirs.set(quote.listing, BigInt(quote.amount));
+    quoted.set(to, theirs);
   }
-  return { addresses: [...new Set(addresses.filter(Boolean))], prices };
+  return { addresses: [...new Set(addresses.filter(Boolean))], prices, quoted };
+}
+
+/** The seller's price per unit for `listing` in an order from `buyer`: the listing's, or a lower quote sent to them. */
+function priceFor(terms: SellerTerms, buyer: string, listing: string): bigint | undefined {
+  const listed = terms.prices.get(listing);
+  const quote = terms.quoted.get(buyer)?.get(listing);
+  return listed === undefined || (quote !== undefined && quote < listed) ? quote : listed;
 }
 
 export interface OrderCheck {
@@ -374,7 +393,7 @@ export function checkOrders(received: ReceivedOrder[], terms: SellerTerms): Orde
     else if (!own) problems.push('Its order number is used by another order too, so no payment can be matched to it.');
     let due: bigint | undefined = 0n;
     for (const l of order.lines) {
-      const price = terms.prices.get(l.listing);
+      const price = priceFor(terms, r.from, l.listing);
       if (price === undefined) {
         problems.push(`“${l.title}” isn’t one of your listings or quotes.`);
         due = undefined;

@@ -18,7 +18,7 @@ import {
   type Order,
   type OrderCheck,
   type OrderStatus,
-  type Quote,
+  type SentQuote,
   type Store,
 } from '@core/commerce.ts';
 import { KIND } from '@core/kinds.ts';
@@ -151,7 +151,8 @@ function Selling() {
   const terms = sellerTerms(
     listings.events.map((e) => parseListing(e)).filter((l): l is Listing => !!l),
     stores.events.map((e) => parseStore(e, () => undefined)).filter((s): s is Store => !!s),
-    messages.filter((m) => m.from === account.pubkey).map((m) => parseQuote(m.data)).filter((q): q is Quote => !!q && q.payTo.rail === RAIL),
+    messages.filter((m) => m.from === account.pubkey).map((m) => ({ quote: parseQuote(m.data), to: m.to }))
+      .filter((q): q is SentQuote => !!q.quote && q.quote.payTo.rail === RAIL),
     payoutAddress(),
   );
   const checks = listings.loading || stores.loading ? [] : checkOrders(incoming.map(({ m, order }) => ({ order, from: m.from })), terms);
