@@ -10,6 +10,7 @@ import {
   parseIndexValue,
   parseUsd,
   resolvedPeriods,
+  resolvedValues,
   resolveIndexValue,
   type IndexedPrice,
 } from '../src/pricing.ts';
@@ -88,4 +89,31 @@ test('a value that jumps more than 3% a month from the last accepted one is refu
   assert.equal(resolveIndexValue([...honest, ...both('2027-06', '340.000')], policy, '2027-06', lookup, T), undefined, 'a month that hasn’t come yet doesn’t count');
   assert.match(indexChangeProblem('2026-09', 331_000n, '2026-10', 380_000n) ?? '', /3%/);
   assert.equal(indexChangeProblem('2026-09', 331_000n, '2026-10', 340_000n), undefined);
+});
+
+test('a stolen key can not widen the monthly bound by contradicting its own months, nor pick any first value', () => {
+  const T = 1_793_000_000; // 2026-10-26
+  const one = { index: DEFAULT_INDEX, publishers: [p1.pubkey], threshold: 1 };
+  // BLS CPI-U, January 2025 to September 2026 (October 2025 was never published).
+  const bls = [['2025-01', '317.671'], ['2025-06', '322.561'], ['2025-12', '324.054'], ['2026-06', '333.952'], ['2026-09', '336.940']];
+  const honest = bls.map(([period, value]) => attest(p1, period, value));
+  assert.deepEqual(resolvedPeriods(honest, one, lookup, T), ['2026-09', '2026-06', '2025-12', '2025-06', '2025-01']);
+  // The key signs a second value for every month after the first, so only January 2025 still counts, then a value
+  // 21 months on: within 3% a month of January over 21 months, but 21% above it.
+  const stolen = [...honest, ...bls.slice(1).map(([period]) => attest(p1, period, '318.000')), attest(p1, '2026-10', '384.000')];
+  assert.deepEqual([...resolvedValues(stolen, one, lookup, T).keys()], ['2025-01'], 'a long gap allows three months of change, 9%, no more');
+  assert.equal(indexChangeProblem('2025-01', 317_671n, '2026-10', 346_000n), undefined, '9% after a long gap is still accepted');
+  assert.match(indexChangeProblem('2025-01', 317_671n, '2026-10', 347_000n) ?? '', /9% at most/);
+
+  // With nothing before it, a first value 100 times CPI-U is refused; one near the published series counts.
+  assert.equal(resolvedValues([attest(p1, '2026-09', '33100.000')], one, lookup, T).size, 0);
+  assert.equal(resolvedValues([attest(p1, '2025-02', '330.000')], one, lookup, T).size, 0, 'more than 1% a month from January 2025');
+  assert.deepEqual([...resolvedValues([attest(p1, '2026-09', '336.940')], one, lookup, T)], [['2026-09', 336_940n]]);
+  // An index with no anchor has no such bound, as the docs say.
+  const custom = { ...one, index: 'uk-cpih' };
+  const other = fromRelay(createIndexAttestation(p1.nostrKey, p1.pq, { index: 'uk-cpih', period: '2026-09', value: '33100', source: 'x' }, 1_790_000_000));
+  assert.equal(resolvedValues([other], custom, lookup, T).get('2026-09'), 33_100_000n);
+  // Without `before`, a month still to come is refused against today.
+  const next = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 7);
+  assert.equal(resolvedValues([attest(p1, next, '336.940')], one, lookup).size, 0);
 });

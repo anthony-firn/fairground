@@ -119,34 +119,61 @@ function agreedValue(attestations: Event[], policy: IndexPolicy, period: string,
  * publisher's mistake or a stolen key, and would change every indexed price at once.
  */
 export const MAX_MONTHLY_CHANGE_BPS = 300n;
+/**
+ * A gap between accepted values allows at most this many months of change (9%). Without the cap, a stolen key could
+ * contradict its own earlier months so they stop counting, then use the long gap to justify a large jump.
+ */
+export const MAX_GAP_MONTHS = 3;
 
 const monthNumber = (period: string) => Number(period.slice(0, 4)) * 12 + Number(period.slice(5, 7));
 
 /** Why `value` for `period` can't follow `prevValue` for `prevPeriod`, or undefined if the move is plausible. */
 export function indexChangeProblem(prevPeriod: string, prevValue: bigint, period: string, value: bigint): string | undefined {
-  const months = BigInt(monthNumber(period) - monthNumber(prevPeriod));
-  if (months <= 0n) return `${period} doesn’t come after ${prevPeriod}`;
+  const gap = monthNumber(period) - monthNumber(prevPeriod);
+  if (gap <= 0) return `${period} doesn't come after ${prevPeriod}`;
+  const months = BigInt(Math.min(gap, MAX_GAP_MONTHS));
   const change = value > prevValue ? value - prevValue : prevValue - value;
-  if (change * 10_000n > prevValue * MAX_MONTHLY_CHANGE_BPS * months) return `${period} moves more than 3% a month from ${prevPeriod}`;
+  if (change * 10_000n > prevValue * MAX_MONTHLY_CHANGE_BPS * months) return `${period} moves more than 3% a month (9% at most) from ${prevPeriod}`;
+}
+
+/**
+ * A published value that bounds every value of an index, the first one a client sees included, since that one has no
+ * earlier value to be checked against: a value may differ from the anchor by at most `ANCHOR_MONTHLY_BPS` (1%) for
+ * each month between them, either way. 1% a month is more than twice CPI-U's largest 12-month rise since 1981 (9.1%,
+ * the year to June 2022). An index with no anchor here has no bound on the first value a client accepts.
+ */
+export const INDEX_ANCHORS: Record<string, { period: string; value: bigint }> = {
+  // BLS series CUUR0000SA0, January 2025: 317.671.
+  [DEFAULT_INDEX]: { period: '2025-01', value: 317_671n },
+};
+export const ANCHOR_MONTHLY_BPS = 100n;
+
+/** Why `value` for `period` is outside the range `INDEX_ANCHORS` allows for `index`, or undefined (also with no anchor). */
+export function indexAnchorProblem(index: string, period: string, value: bigint): string | undefined {
+  const anchor = INDEX_ANCHORS[index];
+  if (!anchor) return undefined;
+  const months = BigInt(Math.abs(monthNumber(period) - monthNumber(anchor.period)));
+  const change = value > anchor.value ? value - anchor.value : anchor.value - value;
+  if (change * 10_000n > anchor.value * ANCHOR_MONTHLY_BPS * months) return `${period} is more than 1% a month from ${index} in ${anchor.period}`;
 }
 
 /**
  * The index values that count, by period, oldest first: agreed by enough trusted publishers in attestations published
- * no later than `before`, for a month no later than `before`'s (when given), and within `MAX_MONTHLY_CHANGE_BPS` of the
- * previous value that counts.
+ * no later than `before` (default: now), for a month no later than `before`'s, within `INDEX_ANCHORS`' range, and within
+ * `MAX_MONTHLY_CHANGE_BPS` a month (for at most `MAX_GAP_MONTHS`) of the previous value that counts.
  */
-export function resolvedValues(attestations: Event[], policy: IndexPolicy, pqKeyOf: KeyLookup, before = Number.MAX_SAFE_INTEGER): Map<string, bigint> {
-  const lastMonth = before < Number.MAX_SAFE_INTEGER ? new Date(before * 1000).toISOString().slice(0, 7) : undefined;
+export function resolvedValues(attestations: Event[], policy: IndexPolicy, pqKeyOf: KeyLookup, before = now()): Map<string, bigint> {
+  const lastMonth = new Date(before * 1000).toISOString().slice(0, 7);
   const periods = new Set<string>();
   for (const ev of attestations) {
     const period = tagValue(ev, 'period');
-    if (ev.kind === KIND.indexValue && policy.publishers.includes(ev.pubkey) && period && isPeriod(period) && (!lastMonth || period <= lastMonth)) periods.add(period);
+    if (ev.kind === KIND.indexValue && policy.publishers.includes(ev.pubkey) && period && isPeriod(period) && period <= lastMonth) periods.add(period);
   }
   const values = new Map<string, bigint>();
   let prev: [string, bigint] | undefined;
   for (const period of [...periods].sort()) {
     const value = agreedValue(attestations, policy, period, pqKeyOf, before);
-    if (value === undefined || (prev && indexChangeProblem(prev[0], prev[1], period, value))) continue;
+    if (value === undefined || indexAnchorProblem(policy.index, period, value) || (prev && indexChangeProblem(prev[0], prev[1], period, value))) continue;
     values.set(period, value);
     prev = [period, value];
   }
@@ -159,17 +186,17 @@ export function resolveIndexValue(
   policy: IndexPolicy,
   period: string,
   pqKeyOf: KeyLookup,
-  before = Number.MAX_SAFE_INTEGER,
+  before = now(),
 ): bigint | undefined {
   return resolvedValues(attestations, policy, pqKeyOf, before).get(period);
 }
 
-/** Resolved periods, newest first, counting only attestations published no later than `before`. */
+/** Resolved periods, newest first, counting only attestations published no later than `before` (default: now). */
 export function resolvedPeriods(
   attestations: Event[],
   policy: IndexPolicy,
   pqKeyOf: KeyLookup,
-  before = Number.MAX_SAFE_INTEGER,
+  before = now(),
 ): string[] {
   return [...resolvedValues(attestations, policy, pqKeyOf, before).keys()].reverse();
 }

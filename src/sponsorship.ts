@@ -14,8 +14,7 @@ import {
   formatUsd,
   indexedAmount,
   isPeriod,
-  resolvedPeriods,
-  resolveIndexValue,
+  resolvedValues,
   type IndexedPrice,
   type IndexPolicy,
 } from './pricing.ts';
@@ -327,7 +326,7 @@ export interface PaymentCheck {
  * Confirms on the rail that the creator's address received at least the indexed price, with a memo naming this deal.
  * A `fixed` price needs no index values and is owed in full.
  * The receipt may use either of the two latest index periods published before the payment confirmed, which allows
- * for an index that came out while the advertiser was paying.
+ * for an index that came out while the advertiser was paying. The base value too is taken as it stood then.
  */
 export async function verifyPayment(deal: Deal, opts: PaymentOptions): Promise<PaymentCheck> {
   const check = checkDeal(deal, opts);
@@ -361,11 +360,12 @@ export async function verifyPayment(deal: Deal, opts: PaymentOptions): Promise<P
     if (transfer.amount < required) problems.push(`underpaid: ${formatUsd(transfer.amount)} of ${formatUsd(required)}`);
     return { ok: problems.length === 0, required, paid: transfer.amount, problems };
   }
-  const base = resolveIndexValue(attestations, policy, offer.price.basePeriod, pqKeyOf);
-  const usable = resolvedPeriods(attestations, policy, pqKeyOf, transfer.time).slice(0, 2);
-  const current = usable.includes(period) && period >= offer.price.basePeriod
-    ? resolveIndexValue(attestations, policy, period, pqKeyOf, transfer.time)
-    : undefined;
+  // Both values as they stood when the payment confirmed: attestations published later, a month still to come then,
+  // or a key stolen afterwards can't change what was owed.
+  const values = resolvedValues(attestations, policy, pqKeyOf, transfer.time);
+  const base = values.get(offer.price.basePeriod);
+  const usable = [...values.keys()].reverse().slice(0, 2);
+  const current = usable.includes(period) && period >= offer.price.basePeriod ? values.get(period) : undefined;
   let required: bigint | undefined;
   if (base === undefined) problems.push('the base-period index value isn’t attested by enough trusted publishers');
   else if (current === undefined) problems.push('receipt doesn’t use one of the two latest index values before payment');

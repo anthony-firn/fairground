@@ -103,9 +103,14 @@ A code-reading audit found the problems below; each fix has a test that shows th
   device that was signed in before the passkey was added no longer republishes a password-only vault: sync stops
   there until it signs in again. Remaining limit: versions published before the passkey stay openable with the old
   password and hold the account key (and so the wallet key) as it was; only new account keys remove that.
-- Index values: clients refuse a month that moves more than 3% a month from the last accepted value, either way, or
-  that is for a month still to come (`resolvedValues` in `src/pricing.ts`); before, a stolen publisher key could sign
-  100 times the CPI for a new month and every indexed price followed. The publisher refuses to sign such a value too.
+- Index values: clients refuse a value for a month still to come (as of the payment, when checking one), a value
+  further from BLS's 317.671 for January 2025 than 1% for each month in between (`INDEX_ANCHORS`), and a value that
+  moves more than 3% a month from the last accepted one, either way, where a gap counts as three months at most
+  (`resolvedValues` in `src/pricing.ts`). Before, a stolen publisher key could sign 100 times the CPI for a first or
+  new month, or contradict its own earlier months to stretch the gap, and every indexed price followed. A payment
+  check takes both index values as they stood when the payment confirmed. The publisher refuses to sign a value
+  outside these bounds. Limits: within them a stolen key can still move prices (up to 9% in one step), and an index
+  other than US CPI-U has no bound on its first value.
   The signing workflow pins its actions by commit and installs with `npm ci --ignore-scripts` and no shared cache,
   so no dependency code runs at install time in the job that holds `FAIRGROUND_INDEX_KEY`. CI pins the same actions.
 - The gateway answers `/health` from a 30-second cache, so anyone polling it no longer opens a connection to every

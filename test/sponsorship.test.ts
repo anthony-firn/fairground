@@ -87,6 +87,16 @@ test('payment at the latest index is verified against the chain', async () => {
   assert.deepEqual(result, { ok: true, required: parseUsd('505'), paid: parseUsd('505'), problems: [] });
 });
 
+test('what was owed is judged by the index as it stood when the payment confirmed', async () => {
+  const d = deal();
+  // After the payment, a publisher's key signs a different value for the offer's base month.
+  const later = fromRelay(createIndexAttestation(p1.nostrKey, p1.pq, { index: DEFAULT_INDEX, period: '2026-08', value: '300.000', source: 'x' }, T0 + 20 * DAY));
+  const result = await verifyPayment({ ...d, payment: receipt(d, '505', '2026-10') }, {
+    pqKeyOf, attestations: [...attestations, later], indexPolicy, rails: railWith({ acceptanceId: d.acceptance.id }),
+  });
+  assert.deepEqual(result, { ok: true, required: parseUsd('505'), paid: parseUsd('505'), problems: [] });
+});
+
 test('the previous index period is still accepted, but an older one is not', async () => {
   const d = deal();
   const previous = await verifyPayment({ ...d, payment: receipt(d, '502.5', '2026-09') }, {

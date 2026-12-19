@@ -13,7 +13,7 @@ import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import { DEFAULT_RELAYS } from '../src/defaults.ts';
 import { KIND } from '../src/kinds.ts';
 import { createPqBinding, generatePqKeys } from '../src/pq.ts';
-import { createIndexAttestation, DEFAULT_INDEX, indexChangeProblem, parseIndexValue } from '../src/pricing.ts';
+import { createIndexAttestation, DEFAULT_INDEX, indexAnchorProblem, indexChangeProblem, parseIndexValue } from '../src/pricing.ts';
 import { tagValue } from '../src/tags.ts';
 import WebSocket from 'ws';
 
@@ -70,9 +70,12 @@ async function main(args: string[]) {
   const targets = relays.length ? relays : DEFAULT_RELAYS;
 
   const readings = await fetchCpi();
-  // Clients refuse a month that moves implausibly from the one before (pricing.ts); refuse to sign one too.
-  for (let i = 0; i + 1 < readings.length; i++) {
-    const problem = indexChangeProblem(readings[i + 1].period, parseIndexValue(readings[i + 1].value), readings[i].period, parseIndexValue(readings[i].value));
+  // Clients refuse a month that moves implausibly from the one before, or strays from INDEX_ANCHORS (pricing.ts);
+  // refuse to sign one too.
+  for (let i = 0; i < readings.length; i++) {
+    const value = parseIndexValue(readings[i].value);
+    const problem = indexAnchorProblem(DEFAULT_INDEX, readings[i].period, value)
+      ?? (readings[i + 1] ? indexChangeProblem(readings[i + 1].period, parseIndexValue(readings[i + 1].value), readings[i].period, value) : undefined);
     if (problem) throw new Error(`refusing to publish: ${problem}`);
   }
   const pool = new SimplePool();

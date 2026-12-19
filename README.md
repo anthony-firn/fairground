@@ -197,8 +197,11 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
   cost-of-living stablecoin is liquid and stable enough to pay with today; the settlement rail is named in each offer.
 - **Index publishers are trusted.** A value counts only when the client's threshold of trusted publishers agree and
   none disagree. Until independent publishers exist, the default trusts one (the project's), which could set a value.
-  Clients refuse a value that moves more than 3% a month from the last one they accepted, or that is for a month still
-  to come, so a mistaken or stolen publisher key can shift prices only within that range.
+  Clients refuse a value for a month still to come (as of the payment, when checking one), a value further from
+  BLS's 317.671 for January 2025 than 1% for each month in between, and a value that moves more than 3% a month from
+  the last one they accepted, where a gap between values counts as three months at most (9%). A mistaken or stolen
+  publisher key can still shift prices within those limits: up to 9% in one step, and further month by month inside
+  the range around January 2025. An index other than US CPI-U has no bound on the first value a client accepts.
 - **No escrow, no verified listen counts.** The advertiser pays after the post goes up or the read runs, with the
   public payment record as the enforcement. Deals are a flat fee; listen counts in media kits are what creators report,
   and promo codes are how an advertiser checks them. The gateway doesn't count downloads yet.
