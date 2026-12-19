@@ -8,7 +8,7 @@ import type { Event, EventTemplate, VerifiedEvent } from 'nostr-tools/pure';
 import { DEFAULT_RELAYS } from '@core/defaults.ts';
 import { normalizeRelayUrl } from '@core/memos.ts';
 import { periodOf } from '@core/support.ts';
-import { RelayHealth } from '@core/relayhealth.ts';
+import { linkedRelays, RelayHealth } from '@core/relayhealth.ts';
 import { load, save } from './storage.ts';
 import { LOCAL_PILOT } from './pilot.ts';
 
@@ -20,8 +20,8 @@ pool.onRelayConnectionFailure = (url) => relayHealth.failed(url);
 pool.onRelayConnectionSuccess = (url) => relayHealth.succeeded(url);
 pool.allowConnectingToRelay = (url) => relayHealth.allow(url, relays());
 
-/** `?relay=ws://localhost:7777` (repeatable) points the app at other relays, e.g. the dev relay. */
-const override = new URLSearchParams(location.search).getAll('relay');
+/** `?relay=ws://localhost:7777` (repeatable) points the app at other relays, e.g. the dev relay (local ones only in a release build). */
+const override = linkedRelays(location.search, import.meta.env.DEV);
 
 export function relays(): string[] {
   if (LOCAL_PILOT) return [import.meta.env.VITE_LOCAL_RELAY];

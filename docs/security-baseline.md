@@ -119,6 +119,9 @@ A code-reading audit found the problems below; each fix has a test that shows th
   while converting is asked about instead of closing out to the first recipient.
 - Received private messages are keyed by the hash of their content, not the id their sender wrote, so a
   correspondent can't replace an earlier message (an order or quote) in the thread by reusing its id.
+- A `?relay=` link moves a release build only to relays on the same machine (`linkedRelays` in
+  `src/relayhealth.ts`); before, a link could move all reads, posts, vault sync and sign-in lookups to any relay.
+  Development builds still take any relay, and the Relays screen is unchanged.
 
 ## Direction for later work
 

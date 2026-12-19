@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool';
 import WebSocket from 'ws';
-import { RelayHealth } from '../src/relayhealth.ts';
+import { linkedRelays, RelayHealth } from '../src/relayhealth.ts';
 import { startDevRelay } from '../tools/dev-relay.ts';
 
 const configured = ['wss://relay.damus.io', 'wss://nos.lol'];
@@ -63,4 +63,11 @@ test('a relay answering 503 costs one handshake; reads and posts continue throug
     await relay.close();
     await new Promise((resolve) => down.close(resolve));
   }
+});
+
+test('a ?relay= link moves a release build only to relays on this machine', () => {
+  const search = '?relay=wss://attacker.example&relay=ws://localhost:7791&relay=ws://127.0.0.1:7792&relay=nonsense';
+  assert.deepEqual(linkedRelays(search, false), ['ws://localhost:7791', 'ws://127.0.0.1:7792']);
+  assert.deepEqual(linkedRelays(search, true), ['wss://attacker.example', 'ws://localhost:7791', 'ws://127.0.0.1:7792']);
+  assert.deepEqual(linkedRelays('', false), []);
 });

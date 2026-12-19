@@ -283,7 +283,8 @@ node e2e/wallet.ts        # a first deposit setting up a wallet, paying in one t
 npm run gateway:build     # bundles the podcast gateway into dist-gateway/fairground-gateway.js
 ```
 
-The app reads public relays by default. `?relay=` (repeatable) points it elsewhere, and a build with
+The app reads public relays by default. `?relay=` (repeatable) points it at other relays; a release build takes only
+relays on the same machine (`localhost`) from a link, so a link can't move someone's account elsewhere. A build with
 `VITE_READONLY=1` reads real relays without publishing anything, for testing.
 
 ### Mobile apps

@@ -44,3 +44,18 @@ export class RelayHealth {
     return !this.resting(url) || configured.every((r) => this.resting(r));
   }
 }
+
+/**
+ * Relays a `?relay=` link points the app at. A release build takes only relays on this machine (local testing), so a
+ * link can't quietly move someone's reads, posts and sign-in to another relay; development builds take any.
+ */
+export function linkedRelays(search: string, anyHost: boolean): string[] {
+  return new URLSearchParams(search).getAll('relay').filter((r) => {
+    try {
+      const { protocol, hostname } = new URL(r);
+      return (protocol === 'ws:' || protocol === 'wss:') && (anyHost || ['localhost', '127.0.0.1', '[::1]'].includes(hostname));
+    } catch {
+      return false;
+    }
+  });
+}
