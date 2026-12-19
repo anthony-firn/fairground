@@ -22,10 +22,37 @@ function onnxRuntime(): Plugin {
   };
 }
 
+/**
+ * Refuses a build in which the /leaf/ page, or any code it loads, names a loopback account page or the setting for
+ * one: a release page listens to https://account.evolvetech.dev alone (src/leaf.tsx). Local tests use the dev server.
+ */
+function leafReleaseCheck(): Plugin {
+  return {
+    name: 'fairground-leaf-release-check',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      const files = new Set<string>();
+      const visit = (file: string) => {
+        const chunk = bundle[file];
+        if (files.has(file) || chunk?.type !== 'chunk') return;
+        files.add(file);
+        [...chunk.imports, ...chunk.dynamicImports].forEach(visit);
+      };
+      for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk' && chunk.isEntry && chunk.name === 'leaf') visit(chunk.fileName);
+      if (!files.size) this.error('the /leaf/ page is missing from the build');
+      for (const file of files) {
+        const chunk = bundle[file];
+        const found = chunk.type === 'chunk' && chunk.code.match(/localhost|127\.0\.0\.1|::1|VITE_LEAF/);
+        if (found) this.error(`${file}, loaded by the /leaf/ page, contains "${found[0]}"`);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   // Relative paths, so the same build works under /play/fairground/ and inside the iOS and Android apps.
   base: './',
-  plugins: [react(), onnxRuntime()],
+  plugins: [react(), onnxRuntime(), leafReleaseCheck()],
   resolve: {
     alias: [
       { find: '@core', replacement: path.join(root, '../src') },
