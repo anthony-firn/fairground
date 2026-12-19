@@ -778,9 +778,11 @@ test('the leaf files use plain keyboard characters', () => {
   }
 });
 
-test('the leaf page has a description and one heading for the site checks, and stays out of search', () => {
+test("the leaf page passes the site's page check (title, description, canonical, one h1) and stays out of search", () => {
   const html = readFileSync(new URL('../app/leaf/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<title>[^<]+<\/title>/);
   assert.match(html, /<meta name="description" content="[^"]+">/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/www\.evolvetech\.dev\/play\/fairground\/leaf\/">/);
   assert.equal(html.match(/<h1[ >]/g)?.length, 1);
   assert.match(html, /<div id="root"><h1>/, 'inside the root, so the page replaces it with its own');
   assert.match(html, /<meta name="robots" content="noindex">/);
