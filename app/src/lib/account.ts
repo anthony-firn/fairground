@@ -9,7 +9,7 @@ import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import { leafIdentity, type Device, type LeafDevice } from '@core/leaf.ts';
 import { createPqBinding, generatePqKeys, type PqKeys } from '@core/pq.ts';
 import { walletState } from '@core/walletkey.ts';
-import { load, markUsed, save } from './storage.ts';
+import { load, loadText, markUsed, save } from './storage.ts';
 
 export interface Account {
   nostrKey: Uint8Array;
@@ -54,7 +54,7 @@ export function loadOrCreateAccount(): { account: Account; isNew: boolean } {
  * than the flag is used.
  */
 export function isUsed(pubkey: string): boolean {
-  return load<unknown>('used', null) !== null || load<string | null>('autoCreated', null) !== pubkey;
+  return loadText('used') !== null || load<string | null>('autoCreated', null) !== pubkey;
 }
 
 export function backupCode(account: Account): string {
@@ -71,24 +71,40 @@ export function restoreAccount(code: string): Account {
   return build(stored);
 }
 
-/** This device as the `/leaf/` page sees it, read from storage each time. */
-function readDevice(): Device {
-  // `session` is where vaultSync.ts keeps a username sign-in.
-  const vault = load<unknown>('session', null) !== null;
-  const stored = load<Stored | null>('account', null);
-  if (!stored) return { account: 'none', used: false, vault };
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** The stored account, read from its raw text: null when there is none, 'unreadable' when it is there but broken. */
+function readStored(): Stored | null | 'unreadable' {
+  const raw = loadText('account');
+  if (raw === null) return null;
   try {
-    if (!/^[0-9a-f]{64}$/.test(stored.pqSeed)) throw new Error('bad seed');
+    const stored = JSON.parse(raw ?? '') as Partial<Stored> | null;
+    const hex = (value: unknown) => typeof value === 'string' && HEX64.test(value);
+    if (stored && hex(stored.nostrKey) && hex(stored.pqSeed)) return stored as Stored;
+  } catch {
+    // Not JSON: unreadable.
+  }
+  return 'unreadable';
+}
+
+/** This device as the `/leaf/` page sees it, read from storage each time. Data it can't read is never "no account". */
+function readDevice(): Device {
+  // `session` is where vaultSync.ts keeps a username sign-in; any value there counts.
+  const vault = loadText('session') !== null;
+  const stored = readStored();
+  if (stored === null) return { account: 'none', used: false, vault };
+  if (stored !== 'unreadable') {
     const nostrKey = hexToBytes(stored.nostrKey);
     try {
       const account = { ...leafIdentity(nostrKey), pqSeed: stored.pqSeed };
       return { account, used: isUsed(account.pubkey), vault };
+    } catch {
+      // Not a valid secp256k1 key: unreadable.
     } finally {
       nostrKey.fill(0);
     }
-  } catch {
-    return { account: 'unreadable', used: true, vault };
   }
+  return { account: 'unreadable', used: true, vault };
 }
 
 const readBalance = (address: string) =>
@@ -104,6 +120,6 @@ function storeLeafAccount(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean {
   const stored = create(nostrKey, pqSeed);
   save('account', stored);
   markUsed();
-  const back = load<Stored | null>('account', null);
-  return back?.nostrKey === stored.nostrKey && back.pqSeed === stored.pqSeed;
+  const back = readStored();
+  return typeof back === 'object' && back?.nostrKey === stored.nostrKey && back.pqSeed === stored.pqSeed;
 }

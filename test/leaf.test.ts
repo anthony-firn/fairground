@@ -606,6 +606,36 @@ test('a username sign-in here is never replaced from the page', async () => {
   assert.deepEqual(page.results(), [result('error', 'kept-existing')]);
 });
 
+test('corrupt account data is unreadable, not missing, and nothing is written over it', () => {
+  for (const raw of [
+    '{"nostrKey":"ab', 'null', '"x"', '{}', JSON.stringify({ nostrKey: C1 }), JSON.stringify({ nostrKey: C1, pqSeed: 'zz' }),
+    JSON.stringify({ nostrKey: '00'.repeat(32), pqSeed: C4 }), JSON.stringify({ nostrKey: [C1], pqSeed: C4 }),
+  ]) {
+    store.clear();
+    store.set('fairground.account', raw);
+    assert.deepEqual(app.leafDevice().read(), { account: 'unreadable', used: true, vault: false }, raw);
+    const page = leafPage();
+    page.send(message());
+    assert.equal(offer(page).decision, 'unreadable');
+    for (const action of ['store', 'replace', 'ask-erase', 'erase', 'same'] as const) page.act(action);
+    assert.deepEqual(page.results(), []);
+    assert.equal(store.get('fairground.account'), raw);
+    page.act('keep');
+    assert.deepEqual(page.results(), [result('error', 'kept-existing')]);
+  }
+});
+
+test('a username session or used flag that is not valid JSON still counts', () => {
+  store.clear();
+  const { account } = app.loadOrCreateAccount();
+  store.set('fairground.session', '{"user');
+  assert.equal(app.leafDevice().read().vault, true);
+  store.delete('fairground.session');
+  store.set('fairground.used', 'yes');
+  assert.equal(app.isUsed(account.pubkey), true);
+  assert.equal(app.leafDevice().read().used, true);
+});
+
 test('inert: nothing in the app links to /leaf/, and the page talks only to the account origin', () => {
   const appDir = new URL('../app/', import.meta.url);
   const files = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true })

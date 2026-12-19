@@ -16,6 +16,15 @@ export function load<T>(key: string, fallback: T): T {
   }
 }
 
+/** The stored text itself, unparsed: null when there is none, undefined when storage can't be read. */
+export function loadText(key: string): string | null | undefined {
+  try {
+    return localStorage.getItem(PREFIX + key);
+  } catch {
+    return undefined;
+  }
+}
+
 export function save(key: string, value: unknown): void {
   try {
     localStorage.setItem(PREFIX + key, JSON.stringify(value));
