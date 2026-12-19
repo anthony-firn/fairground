@@ -11,22 +11,22 @@
     "cap:sync": "npm run build && cap sync"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.7.1",
-    "@types/qrcode": "^1.5.6",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "vite": "^8.3.8"
+    "@capacitor/cli": "8.7.1",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "vite": "8.3.8"
   },
   "dependencies": {
-    "@breezystack/lamejs": "^1.2.7",
-    "@capacitor/android": "^8.5.3",
-    "@capacitor/core": "^8.5.3",
-    "@capacitor/ios": "^8.5.3",
-    "@huggingface/transformers": "^4.3.1",
-    "hls.js": "^1.7.3",
-    "qrcode": "^1.5.4",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "@breezystack/lamejs": "1.2.7",
+    "@capacitor/android": "8.5.3",
+    "@capacitor/core": "8.5.3",
+    "@capacitor/ios": "8.5.3",
+    "@huggingface/transformers": "4.3.1",
+    "hls.js": "1.7.3",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }
