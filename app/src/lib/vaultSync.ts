@@ -24,6 +24,7 @@ import {
 } from '@core/vault.ts';
 import { publish, query } from './net.ts';
 import { createPasskey, passkeySecret } from './passkey.ts';
+import { markUsed } from './storage.ts';
 
 const PREFIX = 'fairground.';
 const SESSION = `${PREFIX}session`;
@@ -89,6 +90,7 @@ async function checkCurrent(s: Session, expected: WrapRecord[] = s.wraps): Promi
  */
 async function push(s: Session, expected: WrapRecord[] = s.wraps) {
   await checkCurrent(s, expected);
+  markUsed();
   const file = sealVault({ locator: s.locator }, hexToBytes(s.dataKey), snapshot(), s.wraps);
   await publish(createVaultEvent({ locatorKey: hexToBytes(s.locatorKey) }, file));
 }

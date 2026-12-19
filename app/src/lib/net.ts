@@ -9,7 +9,7 @@ import { DEFAULT_RELAYS } from '@core/defaults.ts';
 import { normalizeRelayUrl } from '@core/memos.ts';
 import { periodOf } from '@core/support.ts';
 import { linkedRelays, RelayHealth } from '@core/relayhealth.ts';
-import { load, save } from './storage.ts';
+import { load, markUsed, save } from './storage.ts';
 import { LOCAL_PILOT } from './pilot.ts';
 
 /** Relays that refuse a connection rest for a while instead of being retried on every query (relayhealth.ts). */
@@ -36,6 +36,7 @@ export function setRelays(urls: string[]): void {
 const READ_ONLY = import.meta.env.VITE_READONLY === '1';
 
 export async function publish(ev: Event): Promise<number> {
+  markUsed();
   if (READ_ONLY) return relays().length;
   const results = await Promise.allSettled(pool.publish(relays(), ev));
   const ok = results.filter((r) => r.status === 'fulfilled').length;
@@ -56,6 +57,7 @@ export function subscribe(
 }
 
 export async function publishTo(targets: string[], ev: Event): Promise<number> {
+  markUsed();
   if (LOCAL_PILOT) targets = relays();
   if (READ_ONLY) return targets.length;
   const results = await Promise.allSettled(pool.publish(targets, ev));

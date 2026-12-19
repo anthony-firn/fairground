@@ -25,6 +25,14 @@ export function save(key: string, value: unknown): void {
   }
 }
 
+/**
+ * Records that this device's account was used: it showed its backup code, was saved to the vault, published something
+ * or saw wallet activity. Only the Evolve account page's `/leaf/` receiver reads it (account.ts `isUsed`).
+ */
+export function markUsed(): void {
+  if (load<string | null>('used', null) !== '1') save('used', '1');
+}
+
 export function remove(key: string): void {
   try {
     localStorage.removeItem(PREFIX + key);

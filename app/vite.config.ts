@@ -33,7 +33,13 @@ export default defineConfig({
       { find: /^onnxruntime-web\/webgpu$/, replacement: path.join(root, '../node_modules/onnxruntime-web/dist/ort.wasm.min.mjs') },
     ],
   },
-  build: { target: 'es2022', outDir: 'dist', chunkSizeWarningLimit: 2500 },
+  build: {
+    target: 'es2022',
+    outDir: 'dist',
+    chunkSizeWarningLimit: 2500,
+    // The Evolve account page's /leaf/ receiver (src/leaf.tsx) is its own page, so the app never runs there.
+    rolldownOptions: { input: { main: path.join(root, 'index.html'), leaf: path.join(root, 'leaf/index.html') } },
+  },
   worker: { format: 'es' },
   server: { port: 5173 },
 });

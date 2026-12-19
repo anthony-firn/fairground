@@ -7,7 +7,7 @@ import { nsecEncode } from 'nostr-tools/nip19';
 import {parseAccountBackup} from '@core/accountBackup.ts';
 import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import { createPqBinding, generatePqKeys, type PqKeys } from '@core/pq.ts';
-import { load, save } from './storage.ts';
+import { load, markUsed, save } from './storage.ts';
 
 export interface Account {
   nostrKey: Uint8Array;
@@ -33,13 +33,30 @@ function create(nostrKey: Uint8Array, pqSeed: Uint8Array = randomBytes(32)): Sto
 
 export function loadOrCreateAccount(): { account: Account; isNew: boolean } {
   const stored = load<Stored | null>('account', null);
-  if (stored) return { account: build(stored), isNew: false };
+  if (stored) {
+    const account = build(stored);
+    // Accounts older than the flag, and any restored or signed in since, count as used.
+    if (isUsed(account.pubkey)) markUsed();
+    return { account, isNew: false };
+  }
   const fresh = create(generateSecretKey());
   save('account', fresh);
-  return { account: build(fresh), isNew: true };
+  const account = build(fresh);
+  save('autoCreated', account.pubkey);
+  return { account, isNew: true };
+}
+
+/**
+ * Whether this device's account may hold something of value (storage.ts `markUsed`; any value of the flag counts).
+ * Only an account this device created silently, with nothing done since, is unused; one restored, signed in or older
+ * than the flag is used.
+ */
+export function isUsed(pubkey: string): boolean {
+  return load<unknown>('used', null) !== null || load<string | null>('autoCreated', null) !== pubkey;
 }
 
 export function backupCode(account: Account): string {
+  markUsed();
   const stored = load<Stored | null>('account', null);
   return `fairground:${nsecEncode(account.nostrKey)}:${stored?.pqSeed ?? ''}`;
 }
@@ -50,4 +67,19 @@ export function restoreAccount(code: string): Account {
   const stored = create(nostrKey,pqSeed);
   save('account', stored);
   return build(stored);
+}
+
+/** The account this device holds, for the `/leaf/` page to compare; undefined when it holds none. */
+export function storedAccount(): { nostrKey: Uint8Array; pqSeed: string } | undefined {
+  const stored = load<Stored | null>('account', null);
+  return stored ? { nostrKey: hexToBytes(stored.nostrKey), pqSeed: stored.pqSeed } : undefined;
+}
+
+/** Stores keys handed over by the Evolve account page, as `restoreAccount` does. True when they read back intact. */
+export function storeLeafAccount(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean {
+  const stored = create(nostrKey, pqSeed);
+  save('account', stored);
+  markUsed();
+  const back = load<Stored | null>('account', null);
+  return back?.nostrKey === stored.nostrKey && back.pqSeed === stored.pqSeed;
 }

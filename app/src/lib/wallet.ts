@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_GATEWAY } from '@core/defaults.ts';
 import { convertibleAlgo, walletAddress, walletState, type WalletState } from '@core/walletkey.ts';
 import type { Account } from './account.ts';
-import { load, remove, save } from './storage.ts';
+import { load, markUsed, remove, save } from './storage.ts';
 import { LOCAL_PILOT } from './pilot.ts';
 
 export const gatewayUrl = (): string => LOCAL_PILOT ? `${location.origin}/fairground` : load<string>('gateway', DEFAULT_GATEWAY);
@@ -65,6 +65,8 @@ export function useWallet(account: Account): { address: string; state?: WalletSt
       reading = true;
       try {
         const next = await walletState(address);
+        // An account exists on the chain once funded (it must keep 0.1 ALGO): that's wallet activity.
+        if (next.algo > 0n) markUsed();
         if (!stopped) { setState(next); setError(undefined); }
       } catch (e) { if (!stopped) setError((e as Error).message); }
       finally { reading = false; }
@@ -121,6 +123,7 @@ export function pendingRamp(account: Account, id?: string): PendingRamp | undefi
   return id ? sessions.find((s) => s.id === id) : sessions.findLast((s) => s.side === 'SELL') ?? sessions.at(-1);
 }
 export function rememberRamp(account: Account, session: PendingRamp): void {
+  markUsed();
   const sessions = pendingRamps(account);
   save(`meld-sessions-${account.pubkey}`, [...sessions.filter((s) => s.id !== session.id && s.side === 'SELL'), session]);
 }
@@ -152,6 +155,7 @@ export interface PendingPassThrough {
 const passKey = (account: Account) => `pass-through-${account.pubkey}`;
 export const pendingPassThrough = (account: Account): PendingPassThrough | null => load<PendingPassThrough | null>(passKey(account), null);
 export function savePassThrough(account: Account, pending: PendingPassThrough | null): void {
+  markUsed();
   if (pending) save(passKey(account), pending);
   else remove(passKey(account));
   walletChanged();
