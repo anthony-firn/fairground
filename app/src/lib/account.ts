@@ -15,6 +15,8 @@ export interface Account {
   nostrKey: Uint8Array;
   pubkey: string;
   pq: PqKeys;
+  /** The post-quantum seed, hex as stored, for the backup code. */
+  pqSeed: string;
   binding: Event;
 }
 
@@ -26,7 +28,7 @@ interface Stored {
 
 function build(stored: Stored): Account {
   const nostrKey = hexToBytes(stored.nostrKey);
-  return { nostrKey, pubkey: getPublicKey(nostrKey), pq: generatePqKeys(hexToBytes(stored.pqSeed)), binding: stored.binding };
+  return { nostrKey, pubkey: getPublicKey(nostrKey), pq: generatePqKeys(hexToBytes(stored.pqSeed)), pqSeed: stored.pqSeed, binding: stored.binding };
 }
 
 function create(nostrKey: Uint8Array, pqSeed: Uint8Array = randomBytes(32)): Stored {
@@ -57,10 +59,9 @@ export function isUsed(pubkey: string): boolean {
   return loadText('used') !== null || load<string | null>('autoCreated', null) !== pubkey;
 }
 
+/** The account's backup code, from the keys in memory. The click that shows it marks the account used (You.tsx). */
 export function backupCode(account: Account): string {
-  markUsed();
-  const stored = load<Stored | null>('account', null);
-  return `fairground:${nsecEncode(account.nostrKey)}:${stored?.pqSeed ?? ''}`;
+  return `fairground:${nsecEncode(account.nostrKey)}:${account.pqSeed}`;
 }
 
 /** Accepts a Fairground backup code, or a bare `nsec` from another Nostr app (which gets a new post-quantum key). */

@@ -273,9 +273,23 @@ test('a silently created account is unused until it shows its backup code', () =
   assert.equal(app.isUsed(account.pubkey), false);
   assert.equal(app.loadOrCreateAccount().isNew, false);
   assert.equal(app.isUsed(account.pubkey), false, 'loading it again changes nothing');
-  assert.match(app.backupCode(account), /^fairground:nsec1/);
-  assert.equal(used(), '"1"');
+  storage.markUsed(); // You.tsx: the click that shows the backup code
   assert.equal(app.isUsed(account.pubkey), true);
+});
+
+test('backupCode comes from the account in memory, never from a seed read back from storage, and writes nothing', () => {
+  store.clear();
+  const { account } = app.loadOrCreateAccount();
+  const { pqSeed } = JSON.parse(store.get('fairground.account')!) as { pqSeed: string };
+  app.restoreAccount(`fairground:${nsecEncode(account.nostrKey)}:${'55'.repeat(32)}`); // another tab: same key, another seed
+  const before = new Map(store);
+  assert.equal(app.backupCode(account), `fairground:${nsecEncode(account.nostrKey)}:${pqSeed}`);
+  assert.deepEqual(store, before);
+});
+
+test('You: the click that shows the backup code marks the account used; showing it writes nothing', () => {
+  const you = readFileSync(new URL('../app/src/screens/You.tsx', import.meta.url), 'utf8');
+  assert.match(you, /onClick=\{\(\) => \{ markUsed\(\); setShowBackup\(true\); \}\}>Show backup code</);
 });
 
 test('markUsed records "1" once, through the app storage', () => {

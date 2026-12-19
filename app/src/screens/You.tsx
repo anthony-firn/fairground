@@ -17,7 +17,7 @@ import { modelChoice, type ModelChoice } from '../lib/model.ts';
 import { pool, publish, query, relayHealth, relays, setRelays } from '../lib/net.ts';
 import { isBrowserLanguage, languageName, readerLangs, resetLearnedLanguages, setExtraLanguage } from '../lib/language.ts';
 import { passkeysSupported } from '../lib/passkey.ts';
-import { load, save } from '../lib/storage.ts';
+import { load, markUsed, save } from '../lib/storage.ts';
 import { createAccountVault, onSyncProblem, requirePasskey, session, signOutEverywhereLocal } from '../lib/vaultSync.ts';
 import { SupportSheet, useEditProfile, type Supporting } from './Profile.tsx';
 
@@ -331,7 +331,7 @@ export function AccountScreen() {
         <div className="card stack">
           <strong>Backup code</strong>
           <p className="small muted" style={{ margin: 0 }}>Another way back in: your account’s keys. Anyone with this code is you, so keep it private.</p>
-          {showBackup ? <p className="mono">{backupCode(account)}</p> : <button type="button" className="btn small" onClick={() => setShowBackup(true)}>Show backup code</button>}
+          {showBackup ? <p className="mono">{backupCode(account)}</p> : <button type="button" className="btn small" onClick={() => { markUsed(); setShowBackup(true); }}>Show backup code</button>}
           <p className="tiny muted mono" style={{ margin: 0 }}>Public key: {shortKey(account.pubkey)}</p>
         </div>
         <button type="button" className="btn ghost" onClick={() => {
