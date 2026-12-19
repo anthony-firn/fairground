@@ -194,7 +194,7 @@ test('conflict rule: an unused account is replaced only once its wallet is seen 
   assert.equal(conflict(device({ account: other }), wallet(0n), incoming), 'replace');
   assert.equal(conflict(device({ account: other }), 'unavailable', incoming), 'keep', 'no node answered');
   assert.equal(conflict(device({ account: other }), wallet(100_000n), incoming), 'keep', 'a funded wallet');
-  assert.equal(conflict(device({ account: other }), undefined, incoming), 'keep', 'not read yet');
+  assert.equal(conflict(device({ account: other }), undefined, incoming), 'checking', 'not read yet: neither kept nor replaced');
 });
 
 test('conflict rule: a used account is kept by default', () => {
@@ -470,6 +470,21 @@ test('leaf page: an unused account with an empty wallet is replaced after one cl
   page.act('replace');
   assert.deepEqual(page.results(), [result('created', null)]);
   assert.equal(storedPubkey(), C3);
+});
+
+test('leaf page: an unused account shows Checking, with nothing to replace it, until its wallet is read', async () => {
+  store.clear();
+  app.loadOrCreateAccount();
+  const page = leafPage();
+  page.send(message());
+  assert.equal(offer(page).decision, 'checking');
+  for (const action of ['replace', 'ask-erase', 'erase', 'store', 'same'] as const) page.act(action);
+  assert.deepEqual(page.results(), []);
+  assert.equal(offer(page).confirming, false);
+  await page.wallet(offer(page).incoming.wallet, 0n);
+  assert.equal(offer(page).decision, 'checking', "the Evolve account's wallet doesn't settle it");
+  await page.wallet(localAccount(page).wallet, 0n);
+  assert.equal(offer(page).decision, 'replace');
 });
 
 test('leaf page: a funded wallet marks the account used and keeps it; an unread one keeps it', async () => {

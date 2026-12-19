@@ -121,6 +121,8 @@ export interface Device {
 export type Balance = WalletState | 'unavailable' | undefined;
 
 /**
+ * - `checking`: an unused account whose wallet is still being read: neither kept nor replaced yet, so no button can
+ *   change under the cursor when the answer comes.
  * - `store`: no account here; store the keys.
  * - `same`: this device already holds exactly this account; nothing to change.
  * - `replace`: an account this device made silently and never used, with a wallet seen empty: replaced after the
@@ -131,7 +133,7 @@ export type Balance = WalletState | 'unavailable' | undefined;
  * - `pq`: the same Nostr key with another post-quantum key; storing would publish a second, competing key binding.
  * - `unreadable`: account data this page can't read; left as it is.
  */
-export type Conflict = 'store' | 'same' | 'replace' | 'keep' | 'vault' | 'pq' | 'unreadable';
+export type Conflict = 'checking' | 'store' | 'same' | 'replace' | 'keep' | 'vault' | 'pq' | 'unreadable';
 
 type Incoming = { pubkey: string; pqSeed: Uint8Array };
 
@@ -142,8 +144,10 @@ export function conflict(device: Device, wallet: Balance, incoming: Incoming): C
   if (account !== 'none' && account.pubkey === incoming.pubkey) return account.pqSeed === bytesToHex(incoming.pqSeed) ? 'same' : 'pq';
   if (device.vault) return 'vault';
   if (account === 'none') return 'store';
+  if (device.used) return 'keep';
+  if (wallet === undefined) return 'checking';
   // An account on the chain holds at least 0.1 ALGO, so none at all means the wallet was never funded.
-  return !device.used && typeof wallet === 'object' && wallet.algo === 0n ? 'replace' : 'keep';
+  return wallet !== 'unavailable' && wallet.algo === 0n ? 'replace' : 'keep';
 }
 
 function sameAccount(a: Device, b: Device): boolean {

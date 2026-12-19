@@ -85,6 +85,7 @@ function Leaf() {
         : <p>Your Evolve account page asks to sign this device in to Fairground with this account.</p>}
       {evolve}
       {here}
+      {decision === 'checking' && <p className="small muted">Checking this device's wallet...</p>}
       {decision === 'store' && (
         <>
           <button type="button" className="btn primary block" onClick={() => act('store')}>Sign in</button>
