@@ -9,7 +9,25 @@ permissions:
   contents: read
 
 jobs:
+  # Without the publisher key there is nothing to sign: say so and finish green instead of failing every run.
+  # Only whether the secret is set is read here, never its value.
+  key:
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - id: check
+        env:
+          PRESENT: ${{ secrets.FAIRGROUND_INDEX_KEY != '' }}
+        run: |
+          echo "present=$PRESENT" >> "$GITHUB_OUTPUT"
+          if [ "$PRESENT" != "true" ]; then
+            echo "::notice::FAIRGROUND_INDEX_KEY is not set, so no CPI values were published. Add the secret to publish."
+          fi
+
   publish:
+    needs: key
+    if: needs.key.outputs.present == 'true'
     runs-on: ubuntu-latest
     steps:
       # Pinned by commit: this job holds the publisher's signing key.
