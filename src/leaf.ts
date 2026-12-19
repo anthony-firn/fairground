@@ -215,6 +215,11 @@ export interface LeafReceiver {
 }
 
 type Status = 'created' | 'signed-in' | 'cancelled' | 'error';
+/**
+ * Spec 3.2's codes, and `storage-failed`, which it doesn't list: this device had no account of its own to keep, or
+ * lost it, and storage refused the new keys.
+ */
+type LeafError = 'kept-existing' | 'mismatch' | 'storage-failed';
 
 /**
  * Runs the `/leaf/` page: says hello to the window that opened it, takes the first valid leaf message from `account`,
@@ -301,18 +306,20 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
       device.markUsed();
       return reply(req, 'signed-in', null);
     }
-    if (device.store(req.nostrKey, req.pqSeed)) reply(req, req.op === 'ensure' ? 'created' : 'signed-in', null);
-    else reply(req, 'error', 'kept-existing');
+    if (device.store(req.nostrKey, req.pqSeed)) return reply(req, req.op === 'ensure' ? 'created' : 'signed-in', null);
+    // Storage refused the keys: say "kept" only when this device's own account is still there, untouched.
+    const kept = typeof view.device.account === 'object' && sameAccount(view.device, device.read());
+    reply(req, 'error', kept ? 'kept-existing' : 'storage-failed');
   }
 
-  function finish(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: 'kept-existing' | 'mismatch' | null) {
+  function finish(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: LeafError | null) {
     if (finished) return;
     finished = true;
     reply(about, status, error);
   }
 
   /** The one result message; then the keys are zeroed and the page leaves. */
-  function reply(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: 'kept-existing' | 'mismatch' | null) {
+  function reply(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: LeafError | null) {
     const { id, gen, pubkey } = about;
     stops.forEach((stop) => stop());
     opener!.postMessage({ type: 'evolve-leaf:result', v: 1, id, app: LEAF_APP, gen, status, pubkey, claim: null, error }, account);

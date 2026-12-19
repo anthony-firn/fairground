@@ -457,6 +457,29 @@ test('leaf page (finished): one reply, whatever is clicked while it is written a
   assert.equal(page.page.navigated, 1);
 });
 
+test('storage refusing the write: storage-failed when this device had no account, kept-existing when its own is intact', async () => {
+  store.clear();
+  let page = leafPage();
+  page.send(message());
+  hooks.fail = true;
+  page.act('store');
+  hooks.fail = false;
+  assert.deepEqual(page.results(), [result('error', 'storage-failed')]);
+  assert.equal(store.size, 0);
+
+  store.clear();
+  app.loadOrCreateAccount();
+  const before = new Map(store);
+  page = leafPage();
+  page.send(message());
+  await page.wallet(localAccount(page).wallet, 0n);
+  hooks.fail = true;
+  page.act('replace');
+  hooks.fail = false;
+  assert.deepEqual(page.results(), [result('error', 'kept-existing')]);
+  assert.deepEqual(store, before);
+});
+
 test('leaf page: keep and cancel write nothing; the same account is just signed in', () => {
   store.clear();
   restoreOther();
