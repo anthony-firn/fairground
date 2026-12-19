@@ -187,8 +187,11 @@ export interface LeafDevice {
   read(): Device;
   /** Stores the keys; true when they read back intact. */
   store(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean;
-  /** Removes everything Fairground keeps on this device, as signing out does. */
-  wipe(): void;
+  /**
+   * Removes everything Fairground keeps on this device but the account itself, as signing out does. True only when it
+   * reads back that nothing else is left.
+   */
+  wipe(): boolean;
   markUsed(): void;
   /** The backup code of `account`, only while storage holds exactly it. */
   backupCode(account: DeviceAccount): string | undefined;
@@ -212,7 +215,7 @@ export type LeafView =
      */
     confirm?: { code: string; saved: boolean };
   }
-  | { at: 'done' };
+  | { at: 'done'; error: LeafError | null };
 
 export type LeafAction = LeafWrite | 'keep' | 'cancel' | 'ask-erase';
 
@@ -229,7 +232,7 @@ type Status = 'created' | 'signed-in' | 'cancelled' | 'error';
  * Spec 3.2's codes, and `storage-failed`, which it doesn't list: this device had no account of its own to keep, or
  * lost it, and storage refused the new keys.
  */
-type LeafError = 'kept-existing' | 'mismatch' | 'storage-failed';
+export type LeafError = 'kept-existing' | 'mismatch' | 'storage-failed';
 
 /**
  * Runs the `/leaf/` page: says hello to the window that opened it, takes the first valid leaf message from `account`,
@@ -321,11 +324,18 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
       device.markUsed();
       return reply(req, 'signed-in', null);
     }
-    // Erasing a kept account takes the rest of its data on this device with it, as signing out does.
-    if (action === 'erase') device.wipe();
-    if (device.store(req.nostrKey, req.pqSeed)) return reply(req, req.op === 'ensure' ? 'created' : 'signed-in', null);
-    // Storage refused the keys: say "kept" only when this device's own account is still there, untouched.
-    const kept = typeof view.device.account === 'object' && sameAccount(view.device, device.read());
+    let stored = false;
+    try {
+      // Erase takes the rest of the old account's data with it, as signing out does. Everything but the account goes
+      // first, and only if all of it went are the new keys written over the old ones: the device always holds one
+      // account, and never new keys beside the old account's data.
+      stored = (action !== 'erase' || device.wipe()) && device.store(req.nostrKey, req.pqSeed);
+    } catch {
+      // A write that throws is a refused write, answered below like one.
+    }
+    if (stored) return reply(req, req.op === 'ensure' ? 'created' : 'signed-in', null);
+    // Say "kept" only when this device's own account is still there, untouched, so never once an erase has begun.
+    const kept = action !== 'erase' && typeof view.device.account === 'object' && sameAccount(view.device, device.read());
     reply(req, 'error', kept ? 'kept-existing' : 'storage-failed');
   }
 
@@ -368,7 +378,7 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     opener!.postMessage({ type: 'evolve-leaf:result', v: 1, id, app: LEAF_APP, gen, status, pubkey, claim: null, error }, account);
     request?.nostrKey.fill(0);
     request?.pqSeed.fill(0);
-    show({ at: 'done' });
+    show({ at: 'done', error });
     if (typeof device.read().account === 'object') win.navigate();
     else win.close();
   }

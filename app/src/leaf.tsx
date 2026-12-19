@@ -57,7 +57,10 @@ function Leaf() {
   const view = useSyncExternalStore(receiver.subscribe, receiver.view);
   if (view.at === 'no-opener') return <Page><p>Open this from your Evolve account page.</p></Page>;
   if (view.at === 'waiting') return <Page><p className="muted">Waiting for your Evolve account page...</p></Page>;
-  if (view.at === 'done') return <Page><p>Done. You can close this window.</p></Page>;
+  if (view.at === 'done') {
+    const said = view.error === 'storage-failed' ? "This device couldn't save the account." : 'Done.';
+    return <Page><p>{said} You can close this window.</p></Page>;
+  }
 
   const { incoming, device, wallets, decision, changed, confirm } = view;
   const act = receiver.act;

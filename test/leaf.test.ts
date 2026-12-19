@@ -237,7 +237,8 @@ registerHooks({
 });
 const store = new Map<string, string>();
 /** `fail` makes every write throw, as full or blocked storage does; `set` runs after each write. */
-const hooks: { fail?: boolean; set?: () => void } = {};
+/** `removes`: how many removals succeed before every further one throws. */
+const hooks: { fail?: boolean; set?: () => void; removes?: number } = {};
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: {
@@ -247,7 +248,10 @@ Object.defineProperty(globalThis, 'localStorage', {
       store.set(k, String(v));
       hooks.set?.();
     },
-    removeItem: (k: string) => void store.delete(k),
+    removeItem(k: string) {
+      if (hooks.removes !== undefined && hooks.removes-- <= 0) throw new Error('SecurityError');
+      store.delete(k);
+    },
     get length() {
       return store.size;
     },
@@ -338,7 +342,7 @@ type Listener = (event: { origin?: string; source?: unknown; data?: unknown }) =
 type Offer = Extract<LeafView, { at: 'offer' }>;
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-function leafPage({ opener = true }: { opener?: boolean } = {}) {
+function leafPage({ opener = true, device = (real: LeafDevice) => real }: { opener?: boolean; device?: (real: LeafDevice) => LeafDevice } = {}) {
   const posted: { message: Record<string, unknown>; origin: string }[] = [];
   const parent = opener ? { postMessage: (message: unknown, origin: string) => void posted.push({ message: message as Record<string, unknown>, origin }) } : null;
   const listeners = { message: new Set<Listener>(), storage: new Set<Listener>() };
@@ -353,7 +357,7 @@ function leafPage({ opener = true }: { opener?: boolean } = {}) {
     },
     close: () => void page.closed++,
     navigate: () => void page.navigated++,
-  }, app.leafDevice(balance));
+  }, device(app.leafDevice(balance)));
   return {
     receiver, posted, page, parent,
     act: receiver.act,
@@ -453,7 +457,7 @@ test('leaf page: with no account here, Sign in stores the keys, replies once and
     assert.deepEqual(app.leafDevice().read(), { account: mine, used: true, vault: false });
     assert.equal(page.page.navigated, 1);
     assert.equal(page.listening(), 0);
-    assert.deepEqual(page.view(), { at: 'done' });
+    assert.deepEqual(page.view(), { at: 'done', error: null });
   }
 });
 
@@ -710,6 +714,56 @@ test("erase clears this device's other Fairground data, as signing out does", ()
   assert.deepEqual(page.results(), [result('created', null)]);
   assert.deepEqual([...store.keys()].sort(), ['another-app.data', 'fairground.account', 'fairground.used']);
   assert.equal(storedPubkey(), C3);
+});
+
+test('erase keeps an account at every step: when the new keys are refused, the old account is still there', () => {
+  store.clear();
+  restoreOther();
+  store.set('fairground.payTo', '"SOMEADDRESS"');
+  store.set('another-app.data', 'kept');
+  const old = store.get('fairground.account');
+  const page = leafPage();
+  page.send(message());
+  page.act('ask-erase');
+  page.receiver.saved(true);
+  hooks.fail = true;
+  page.act('erase');
+  hooks.fail = false;
+  assert.deepEqual(page.results(), [result('error', 'storage-failed')]);
+  assert.equal(store.get('fairground.account'), old);
+  assert.deepEqual([...store.keys()].sort(), ['another-app.data', 'fairground.account']);
+  assert.deepEqual(page.page, { closed: 0, navigated: 1 }, 'the device still has its account, so the app opens with it');
+});
+
+test('a wipe that stops halfway stores nothing: the old account stays, and no new keys sit beside its data', () => {
+  store.clear();
+  restoreOther();
+  store.set('fairground.payTo', '"SOMEADDRESS"');
+  store.set('fairground.settings', '{}');
+  const old = store.get('fairground.account');
+  const page = leafPage();
+  page.send(message());
+  page.act('ask-erase');
+  page.receiver.saved(true);
+  hooks.removes = 1;
+  page.act('erase');
+  hooks.removes = undefined;
+  assert.deepEqual(page.results(), [result('error', 'storage-failed')]);
+  assert.equal(store.get('fairground.account'), old);
+  assert.deepEqual([...store.keys()].filter((k) => k !== 'fairground.account').sort(), ['fairground.settings', 'fairground.used'], 'what the wipe left');
+  assert.ok(![...store.values()].some((value) => value.includes(C1)), 'the new keys are nowhere on the device');
+});
+
+test('a write that throws replies storage-failed once and says so; the page never sits stuck', () => {
+  store.clear();
+  const page = leafPage({ device: (real) => ({ ...real, store: () => { throw new Error('QuotaExceededError'); } }) });
+  page.send(message());
+  page.act('store');
+  for (const action of ['store', 'cancel', 'keep'] as const) page.act(action);
+  assert.deepEqual(page.results(), [result('error', 'storage-failed')]);
+  assert.deepEqual(page.view(), { at: 'done', error: 'storage-failed' });
+  assert.equal(page.listening(), 0);
+  assert.deepEqual(page.page, { closed: 1, navigated: 0 });
 });
 
 test('confirm flow: the second confirmation erases only the account it showed', () => {

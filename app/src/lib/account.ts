@@ -127,7 +127,7 @@ const readBalance = (address: string) =>
 
 /** This device's side of the `/leaf/` page (`startLeafReceiver`, src/leaf.ts). */
 export function leafDevice(balance = readBalance): LeafDevice {
-  return { read: readDevice, store: storeLeafAccount, wipe: removeAll, markUsed, backupCode: storedBackupCode, balance };
+  return { read: readDevice, store: storeLeafAccount, wipe: () => removeAll(['account']), markUsed, backupCode: storedBackupCode, balance };
 }
 
 /** Stores keys handed over by the Evolve account page, as `restoreAccount` does. True when they read back intact. */
