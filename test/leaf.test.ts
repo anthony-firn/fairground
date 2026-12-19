@@ -518,6 +518,24 @@ test('leaf page: keep and cancel write nothing; the same account is just signed 
   assert.deepEqual(page.results(), [result('signed-in', null)]);
 });
 
+test('after Cancel or a mismatch, a device without an account closes the window instead of opening the app', () => {
+  store.clear();
+  let page = leafPage();
+  page.send(message());
+  page.act('cancel');
+  assert.deepEqual(page.page, { closed: 1, navigated: 0 });
+  page = leafPage();
+  page.send(message({ expect: { pubkey: other.pubkey } }));
+  assert.deepEqual(page.page, { closed: 1, navigated: 0 });
+  assert.equal(store.size, 0, 'the app never ran, so it made no account');
+
+  restoreOther();
+  page = leafPage();
+  page.send(message());
+  page.act('cancel');
+  assert.deepEqual(page.page, { closed: 0, navigated: 1 }, 'a device with its own account goes to the app');
+});
+
 test('leaf page: an unused account with an empty wallet is replaced after one click', async () => {
   store.clear();
   const { account } = app.loadOrCreateAccount();

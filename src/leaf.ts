@@ -176,6 +176,7 @@ export interface LeafWindow {
   opener: { postMessage(message: unknown, targetOrigin: string): void } | null;
   /** Listens for `message` events, or `storage` events (another tab changed this origin's storage). */
   listen(type: 'message' | 'storage', listener: (event: { origin?: string; source?: unknown; data?: unknown }) => void): () => void;
+  /** Closes the window (one the account page opened). */
   close(): void;
   /** Leaves for the app. */
   navigate(): void;
@@ -318,7 +319,10 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     reply(about, status, error);
   }
 
-  /** The one result message; then the keys are zeroed and the page leaves. */
+  /**
+   * The one result message; then the keys are zeroed and the page leaves: for the app when this device holds an
+   * account, otherwise the window closes, since opening the app would make it an account of its own.
+   */
   function reply(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: LeafError | null) {
     const { id, gen, pubkey } = about;
     stops.forEach((stop) => stop());
@@ -326,7 +330,8 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     request?.nostrKey.fill(0);
     request?.pqSeed.fill(0);
     show({ at: 'done' });
-    win.navigate();
+    if (typeof device.read().account === 'object') win.navigate();
+    else win.close();
   }
 
   return receiver;
