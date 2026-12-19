@@ -5,7 +5,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as nip59 from 'nostr-tools/nip59';
-import { finalizeEvent, type Event } from 'nostr-tools/pure';
+import { finalizeEvent, getEventHash, type Event } from 'nostr-tools/pure';
 import type { Account } from './account.ts';
 import { publishTo, query, relays, subscribe } from './net.ts';
 
@@ -73,7 +73,9 @@ export function startInbox(account: Account): () => void {
   const onauth = async (evt: Parameters<typeof finalizeEvent>[0]) => finalizeEvent(evt, account.nostrKey);
   const stop = subscribe({ kinds: [1059], '#p': [account.pubkey] }, (wrap: Event) => {
     try {
-      remember(nip59.unwrapEvent(wrap, account.nostrKey), account.pubkey);
+      const rumor = nip59.unwrapEvent(wrap, account.nostrKey);
+      // A rumor's id is whatever its sender wrote: key it by its hash so no one can replace another message.
+      remember({ ...rumor, id: getEventHash(rumor) }, account.pubkey);
     } catch {
       // Not for us, or tampered with.
     }

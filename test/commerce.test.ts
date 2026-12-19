@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomBytes } from '@noble/hashes/utils.js';
-import { finalizeEvent } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import {
   canBuy,
   checkOrders,
@@ -217,4 +217,20 @@ test('a malformed payment address makes a listing, store or quote unpayable inst
   assert.equal(parseStore(fromRelay(createStore(seller.nostrKey, seller.pq, { slug: 'store', kind: 'shop', name: 'Lamps', about: '', fulfillment: ['pickup'], payTo: bad, open: true })), pqKeyOf), undefined);
   assert.equal(parseQuote({ type: 'fairground/quote', listing: 'a', title: 'Ride', amount: '5000000', payTo: bad }), undefined);
   assert.ok(parseQuote({ type: 'fairground/quote', listing: 'a', title: 'Ride', amount: '5000000', payTo }));
+});
+
+test('a message is known by the hash of its content, not the id its sender claims', async () => {
+  const nip59 = await import('nostr-tools/nip59');
+  const { getEventHash } = await import('nostr-tools/pure');
+  const { readFileSync } = await import('node:fs');
+  const [me, them] = [generateSecretKey(), generateSecretKey()];
+  const to = [['p', getPublicKey(me)]];
+  const earlier = nip59.createRumor({ kind: 14, content: 'Order: 1 lamp, $40', tags: to, created_at: 100 }, them);
+  // A correspondent reuses the id of an earlier message to replace it in the thread.
+  const forged = { ...nip59.createRumor({ kind: 14, content: 'Order: 1 lamp, $4', tags: to, created_at: 100 }, them), id: earlier.id };
+  const got = nip59.unwrapEvent(nip59.createWrap(nip59.createSeal(forged, them, getPublicKey(me)), getPublicKey(me)), me);
+  assert.equal(got.id, earlier.id, 'unwrapping passes the claimed id through');
+  assert.notEqual(getEventHash(got), earlier.id);
+  const inbox = readFileSync(new URL('../app/src/lib/dm.ts', import.meta.url), 'utf8');
+  assert.match(inbox, /remember\(\{ \.\.\.rumor, id: getEventHash\(rumor\) \}/, 'the inbox keys received messages by their hash');
 });

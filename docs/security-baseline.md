@@ -117,6 +117,8 @@ A code-reading audit found the problems below; each fix has a test that shows th
   malformed `payto` makes them unpayable instead of breaking the payment sheet.
 - Paying without a balance counts the extra again right before the final payment group, so money that lands
   while converting is asked about instead of closing out to the first recipient.
+- Received private messages are keyed by the hash of their content, not the id their sender wrote, so a
+  correspondent can't replace an earlier message (an order or quote) in the thread by reusing its id.
 
 ## Direction for later work
 
