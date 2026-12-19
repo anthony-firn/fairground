@@ -42,3 +42,12 @@ test('the payment bridge limits requests without denying recovery after the minu
   now = 60_000;
   assert.equal((await bridge(request())).status, 200);
 });
+
+test('rotating IPv6 addresses within one /64 shares one limit', async () => {
+  const bridge = createPaymentBridge({ secret, publicOrigin: 'https://www.evolvetech.dev', base: '/fairground', now: () => 0, handle: async () => Response.json({ ramp: false }) });
+  const from = (ip: string) => bridge(new Request('https://payments.evolvetech.dev/fairground/wallet/config', { headers: { 'x-fairground-proxy-secret': secret, 'x-fairground-client-ip': ip } }));
+  for (let i = 0; i < 60; i++) assert.equal((await from(`2001:db8:1:2:${i.toString(16)}::${i + 1}`)).status, 200);
+  assert.equal((await from('2001:0db8:0001:0002:ffff:ffff:ffff:ffff')).status, 429, 'a new address in the same /64 is still limited');
+  assert.equal((await from('2001:db8:1:3::1')).status, 200, 'the next /64 is someone else');
+  assert.equal((await from('203.0.113.9')).status, 200);
+});

@@ -300,6 +300,27 @@ test('stitched downloads fetch only public HTTPS audio, within size limits', asy
   assert.equal((await read('https://files.test/moved')).byteLength, 10);
 });
 
+test('the gateway answers health checks from a short cache', async () => {
+  let sockets = 0;
+  // A relay that is never reachable: each connection closes at once.
+  class Unreachable {
+    onopen?: () => void;
+    onclose?: () => void;
+    onerror?: () => void;
+    onmessage?: () => void;
+    constructor() {
+      sockets++;
+      setTimeout(() => this.onclose?.(), 0);
+    }
+    send() {}
+    close() {}
+  }
+  const gw = createGateway({ relays: ['wss://a.test', 'wss://b.test'], base: '/fg', appUrl: 'https://app.test/', WebSocket: Unreachable as unknown as typeof WebSocket });
+  const answers = await Promise.all(Array.from({ length: 20 }, () => gw(new Request('https://gw.test/fg/health'))));
+  assert.deepEqual([...new Set(answers.map((r) => r.status))], [503]);
+  assert.equal(sockets, 2, 'twenty health checks open one connection per relay, not forty');
+});
+
 test('byte ranges', () => {
   assert.deepEqual(parseRange('bytes=0-99', 1000), [0, 99]);
   assert.deepEqual(parseRange('bytes=900-', 1000), [900, 999]);
@@ -361,6 +382,7 @@ test('the gateway serves feeds, redirects plain downloads, and stitches reads in
     assert.equal(after.status, 302, 'after the flight, downloads go straight to the creator’s file');
     assert.equal(after.headers.get('Location'), 'https://files.test/episode.mp3');
     assert.equal((await gw(new Request(`https://gw.test/fg/podcast/${npub}/nope.xml`))).status, 404);
+    assert.equal((await gw(new Request(`https://gw.test/fg/podcast/${npub}/test-show/%E0%A4%A.mp3`))).status, 404, 'a malformed episode id is not found, not a crash');
     const health = await gw(new Request('https://gw.test/fg/health'));
     assert.equal(health.status, 200);
     assert.equal((await health.json()).relays[0].ok, true);

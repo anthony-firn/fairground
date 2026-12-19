@@ -11,6 +11,21 @@ export interface PaymentBridgeOptions {
   now?: () => number;
 }
 
+/**
+ * Who a request counts against: the IPv4 address, or the /64 network of an IPv6 address, since one subscriber usually
+ * holds a whole /64 and can rotate through it.
+ */
+export function rateKey(ip: string): string {
+  if (isIP(ip) !== 6) return ip;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return mapped[1];
+  const [head, tail] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail === undefined ? [] : tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
+
 export function createPaymentBridge(opts: PaymentBridgeOptions) {
   if (opts.secret.length < 32) throw new Error('the payment bridge needs a secret of at least 32 characters');
   const origin = new URL(opts.publicOrigin).origin;
@@ -35,9 +50,10 @@ export function createPaymentBridge(opts: PaymentBridgeOptions) {
     if (!isIP(ip) || ip === '0.0.0.0' || ip === '::') return error(400);
     const time = now();
     for (const [key, value] of rates) if (time - value.start >= 60_000) rates.delete(key);
-    if (!rates.has(ip) && rates.size >= 10_000) return error(503);
-    const rate = rates.get(ip) ?? { start: time, count: 0 };
-    rates.set(ip, rate);
+    const key = rateKey(ip);
+    if (!rates.has(key) && rates.size >= 10_000) return error(503);
+    const rate = rates.get(key) ?? { start: time, count: 0 };
+    rates.set(key, rate);
     if (++rate.count > 60) return error(429);
     const headers = new Headers();
     for (const name of ['authorization', 'origin', 'content-type']) {

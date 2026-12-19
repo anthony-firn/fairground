@@ -108,6 +108,11 @@ A code-reading audit found the problems below; each fix has a test that shows th
   100 times the CPI for a new month and every indexed price followed. The publisher refuses to sign such a value too.
   The signing workflow pins its actions by commit and installs with `npm ci --ignore-scripts` and no shared cache,
   so no dependency code runs at install time in the job that holds `FAIRGROUND_INDEX_KEY`. CI pins the same actions.
+- The gateway answers `/health` from a 30-second cache, so anyone polling it no longer opens a connection to every
+  relay per request, and a malformed episode path is a 404 instead of an error. The payment bridge counts IPv6
+  clients by /64, so rotating addresses inside one allocation no longer evades its limit or fills its table. Not
+  done: rate limits inside the gateway for feed requests with made-up show names (each still queries the relays
+  once per cache period), and the same /64 change in the site's edge function copy.
 
 ## Direction for later work
 

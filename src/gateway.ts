@@ -350,6 +350,8 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     return true;
   }
 
+  let health: { at: number; relays: Promise<{ relay: string; ok: boolean; ms: number }[]> } | undefined;
+
   const notFound = (what: string) => new Response(`${what} not found\n`, { status: 404, headers: { ...cors, 'Content-Type': 'text/plain' } });
   const ramp = opts.ramp && createRamp({ fetch: fetchImpl, ...opts.ramp });
   const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { ...cors, 'Cache-Control': 'no-store' } });
@@ -430,11 +432,15 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors, 'Access-Control-Allow-Headers': 'Range, Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, HEAD, POST' } });
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed\n', { status: 405, headers: cors });
     if (path === '/health') {
-      const relays = await Promise.all(opts.relays.map(async (relay) => {
-        const started = Date.now();
-        const found = await queryRelays([relay], { kinds: [KIND.pqBinding], limit: 1 }, WS, 3000);
-        return { relay, ok: found.length > 0, ms: Date.now() - started };
-      }));
+      // Anyone can ask, so one answer serves everyone for half a minute.
+      if (!health || Date.now() - health.at >= 30_000) {
+        health = { at: Date.now(), relays: Promise.all(opts.relays.map(async (relay) => {
+          const started = Date.now();
+          const found = await queryRelays([relay], { kinds: [KIND.pqBinding], limit: 1 }, WS, 3000);
+          return { relay, ok: found.length > 0, ms: Date.now() - started };
+        })) };
+      }
+      const relays = await health.relays;
       return Response.json({ gateway: 'fairground', relays }, { status: relays.some((r) => r.ok) ? 200 : 503, headers: { ...cors, 'Cache-Control': 'no-store' } });
     }
     const route = /^\/podcast\/(npub1[02-9ac-hj-np-z]+)\/([A-Za-z0-9_-]{1,64})(?:\.xml|\/([^/]{1,200})\.(mp3|m4a|audio))$/.exec(path);
@@ -466,7 +472,12 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
       });
     }
 
-    const guid = decodeURIComponent(route[3]);
+    let guid: string;
+    try {
+      guid = decodeURIComponent(route[3]);
+    } catch {
+      return notFound('episode');
+    }
     const episode = data.episodes.find((e) => e.guid === guid);
     if (!episode) return notFound('episode');
     const breaks = !data.placements.length ? [] : (await ads()).breaksFor(
