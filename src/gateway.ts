@@ -10,7 +10,7 @@
 import { decode, npubEncode } from 'nostr-tools/nip19';
 import type { Filter } from 'nostr-tools/filter';
 import { verifyEvent, type Event } from 'nostr-tools/pure';
-import type { AdBreak, Placement } from './ads.ts';
+import type { AdBreak, Placement, Spot } from './ads.ts';
 import { KIND } from './kinds.ts';
 import { canJoin } from './mp3.ts';
 import { currentEpisodes, parseShow, renderRss, showAddress, type Episode, type Show } from './podcast.ts';
@@ -42,6 +42,11 @@ export interface GatewayOptions {
   ramp?: RampOptions;
   /** Browser origins permitted to use wallet services; defaults to the app's origin. */
   walletOrigins?: string[];
+  /**
+   * Stitched bytes one show may stream through this gateway instance per day (default
+   * `STITCH_LIMITS.dailyBytesPerShow`). Past it, downloads redirect to the creator's own file without reads.
+   */
+  dailyStitchBytes?: number;
 }
 
 /** What the platform knows about a request that the Request itself doesn't carry. */
@@ -107,19 +112,82 @@ export interface Segment {
 }
 
 /**
+ * What stitching may fetch and stream. The gateway fetches files named in anyone's signed events, so it takes only what
+ * the feature needs: MP3 byte ranges of a bounded size, from public HTTPS hosts, through at most a few redirects.
+ */
+export const STITCH_LIMITS = {
+  /** The largest episode stitched: four hours of MP3 at 256 kbps is about 460 MB. */
+  episodeBytes: 500_000_000,
+  /** The largest read: two minutes at 320 kbps is under 5 MB. */
+  readBytes: 10_000_000,
+  /** Reads spliced into one download, across all breaks. */
+  reads: 12,
+  redirects: 3,
+  /** Stitched bytes one show may stream through one gateway instance per day, unless `dailyStitchBytes` says otherwise. */
+  dailyBytesPerShow: 10_000_000_000,
+};
+
+function publicIPv4(a: number[]): boolean {
+  const [x, y] = a;
+  return !(x === 0 || x === 10 || x === 127 || x >= 224 || (x === 100 && y >= 64 && y < 128) || (x === 169 && y === 254) ||
+    (x === 172 && y >= 16 && y < 32) || (x === 192 && y === 168) || (x === 192 && y === 0 && a[2] === 0) || (x === 198 && (y === 18 || y === 19)));
+}
+
+/**
+ * Whether the gateway may fetch a URL: HTTPS on the default port, no credentials, and a public host. Loopback, private,
+ * link-local, carrier-grade NAT and multicast addresses, single-label names and local suffixes are refused. A public
+ * name that resolves to a private address can't be caught here (edge platforms have no DNS lookup); a self-hosted
+ * gateway should also block private destinations in its firewall.
+ */
+export function publicHttpsUrl(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.port || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (host.startsWith('[')) {
+    // Global unicast only (2000::/3), without the documentation, 6to4 and NAT64 ranges that can hide other addresses.
+    const first = parseInt(host.slice(1).split(':')[0] || '0', 16);
+    return first >= 0x2000 && first < 0x4000 && !/^\[(2001:db8|2002):/.test(host);
+  }
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (v4) return publicIPv4(v4.slice(1).map(Number));
+  return host.includes('.') && !/(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|home\.arpa)$/.test(host);
+}
+
+/** Fetches a public HTTPS URL, checking every redirect hop the same way. */
+async function fetchPublic(url: string, init: RequestInit, fetchImpl: typeof fetch): Promise<Response> {
+  for (let hop = 0; ; hop++) {
+    if (!publicHttpsUrl(url)) throw new Error('upstream is not a public HTTPS address');
+    const res = await fetchImpl(url, { ...init, redirect: 'manual' });
+    if (res.status < 300 || res.status > 399) return res;
+    await res.body?.cancel().catch(() => undefined);
+    const location = res.headers.get('Location');
+    if (!location || hop >= STITCH_LIMITS.redirects) throw new Error('upstream redirects too many times');
+    url = new URL(location, url).toString();
+  }
+}
+
+/**
  * The parts of a stitched download: the episode's ID3 tag, pre-rolls, the episode split at its mid-roll marks with
  * the reads between, and post-rolls. The episode's Xing/Info frame is left out, so players measure the real length.
- * Reads whose frames can't be joined to the episode's (another sample rate, say) are skipped. Undefined when nothing
- * would be inserted.
+ * Reads whose frames can't be joined to the episode's (another sample rate, say), that aren't on a public HTTPS host
+ * or that pass `STITCH_LIMITS` are skipped. Undefined when nothing would be inserted.
  */
 export function stitchPlan(episode: Episode, breaks: AdBreak[]): Segment[] | undefined {
   const m = episode.mp3;
-  if (!m) return undefined;
   const url = episode.audio.url;
-  const reads = (b: AdBreak) => b.ads.map((a) => a.spot.mp3 && canJoin(a.spot.mp3, m) ? { url: a.spot.url, start: a.spot.mp3.audioStart, end: a.spot.mp3.audioEnd } : undefined)
-    .filter((s): s is Segment => !!s);
+  if (!m || !publicHttpsUrl(url) || m.audioEnd > STITCH_LIMITS.episodeBytes || (episode.audio.size && m.audioEnd > episode.audio.size)) return undefined;
   const segments: Segment[] = [];
   let inserted = 0;
+  const fits = (s: NonNullable<Spot['mp3']>) => s.audioStart >= 0 && s.audioEnd - s.audioStart <= STITCH_LIMITS.readBytes;
+  const reads = (b: AdBreak) => b.ads.map((a) => a.spot.mp3 && canJoin(a.spot.mp3, m) && fits(a.spot.mp3) && publicHttpsUrl(a.spot.url)
+    ? { url: a.spot.url, start: a.spot.mp3.audioStart, end: a.spot.mp3.audioEnd } : undefined)
+    .filter((s): s is Segment => !!s)
+    .slice(0, STITCH_LIMITS.reads - inserted);
   const add = (s: Segment[]) => {
     segments.push(...s);
     inserted += s.length;
@@ -177,8 +245,13 @@ export function streamSegments(segments: Segment[], first: number, last: number,
         if (!reader) {
           if (i >= parts.length) return controller.close();
           const p = parts[i++];
-          const res = await fetchImpl(p.url, { headers: { Range: `bytes=${p.start}-${p.end - 1}` } });
+          const res = await fetchPublic(p.url, { headers: { Range: `bytes=${p.start}-${p.end - 1}` } }, fetchImpl);
           if (res.status !== 206 && res.status !== 200) return controller.error(new Error(`upstream returned ${res.status}`));
+          const type = (res.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+          if (!type.startsWith('audio/') && type !== 'application/octet-stream') {
+            await res.body?.cancel().catch(() => undefined);
+            return controller.error(new Error(`upstream sent ${type || 'no content type'}, not audio`));
+          }
           // A server that ignores Range sends the whole file; skip to the part needed.
           skip = res.status === 200 ? p.start : 0;
           remaining = p.end - p.start;
@@ -251,7 +324,8 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
         q({ kinds: [KIND.pqBinding], authors: [...new Set(placements.map((p) => p.advertiser))] }),
       ])
       : [[], [], []];
-    return { show, episodes, placements, acceptances, approvals, bindings };
+    // The creator's binding too: a read plays only when its whole deal checks out (isLive).
+    return { show, episodes, placements, acceptances, approvals, bindings: [...bindings, ...binding] };
   }
 
   function cached(creator: string, slug: string): Promise<ShowData | undefined> {
@@ -262,6 +336,18 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     cache.set(key, { at: Date.now(), data });
     if (cache.size > 500) cache.delete(cache.keys().next().value!);
     return data;
+  }
+
+  const budget = opts.dailyStitchBytes ?? STITCH_LIMITS.dailyBytesPerShow;
+  const streamed = new Map<string, { day: number; bytes: number }>();
+  /** Counts bytes against a show's daily budget; false, counting nothing, when they don't fit. */
+  function spend(creator: string, bytes: number): boolean {
+    const day = Math.floor(clock() / 86400);
+    const used = streamed.get(creator)?.day === day ? streamed.get(creator)!.bytes : 0;
+    if (used + bytes > budget) return false;
+    streamed.set(creator, { day, bytes: used + bytes });
+    if (streamed.size > 10_000) streamed.delete(streamed.keys().next().value!);
+    return true;
   }
 
   const notFound = (what: string) => new Response(`${what} not found\n`, { status: 404, headers: { ...cors, 'Content-Type': 'text/plain' } });
@@ -389,9 +475,8 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
       { now: clock(), acceptances: data.acceptances, approvals: data.approvals, pqKeyOf: (await pq()).keyLookup(data.bindings) },
     );
     const segments = stitchPlan(episode, breaks);
-    if (!segments) {
-      return new Response(null, { status: 302, headers: { ...cors, Location: episode.audio.url, 'Cache-Control': 'public, max-age=300' } });
-    }
+    const plain = (cache = 'public, max-age=300') => new Response(null, { status: 302, headers: { ...cors, Location: episode.audio.url, 'Cache-Control': cache } });
+    if (!segments) return plain();
     const size = segments.reduce((n, s) => n + s.end - s.start, 0);
     const etag = await etagOf(segments);
     const headers: Record<string, string> = {
@@ -410,6 +495,7 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     if (range) headers['Content-Range'] = `bytes ${first}-${last}/${size}`;
     headers['Content-Length'] = String(last - first + 1);
     if (req.method === 'HEAD') return new Response(null, { status, headers });
+    if (!spend(creator, last - first + 1)) return plain('no-store');
     return new Response(streamSegments(segments, first, last, fetchImpl), { status, headers });
   };
 }

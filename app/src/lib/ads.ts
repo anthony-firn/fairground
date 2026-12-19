@@ -40,7 +40,7 @@ export function useAdBreaks(ev: Event | undefined, kind: 'audio' | 'video' | und
     (async () => {
       const data = await loadPlacements({ authors: [ev.pubkey] });
       if (!data.placements.length) return;
-      const pqKeyOf = await pqKeys(data.placements.map((p) => p.advertiser));
+      const pqKeyOf = await pqKeys([ev.pubkey, ...data.placements.map((p) => p.advertiser)]);
       const media = { creator: ev.pubkey, kind, show: ev.kind === 54 ? tagValue(ev, 'a') : undefined, duration, marks: parseBreaks(ev) };
       if (!cancelled) setBreaks(breaksFor(media, data.placements, { ...data, pqKeyOf }));
     })().catch(() => undefined);

@@ -88,6 +88,15 @@ A code-reading audit found the problems below; each fix has a test that shows th
   (March 2026) and about $3.5 (June 2019). It stops a compromised router API from taking a deposit for next to nothing
   (before, a quote of 10 micro-dollars for 10 ALGO passed every check); it does not detect a worse-than-market price
   inside the band. A second live price source, such as a pool read from algod, would tighten it.
+- The podcast gateway is no longer an open proxy (`src/gateway.ts`). Stitched downloads fetch only from public HTTPS
+  hosts on the default port (loopback, private, link-local, carrier-grade NAT, multicast, single-label and local
+  names refused), check every redirect hop (three at most), accept only audio or `application/octet-stream`
+  responses, stitch at most 500 MB of episode and twelve reads of up to 10 MB, and refuse negative or endless byte
+  ranges. Each show has a daily stitched-byte budget per gateway instance (10 GB by default, `dailyStitchBytes`);
+  past it, downloads redirect to the creator's file. A read plays only when its whole deal passes `checkDeal`, so a
+  creator can no longer label reads with an offer the advertiser didn't sign. Not covered: a public name that
+  resolves to a private address (edge platforms have no DNS lookup), and per-IP rate limits, which are left to the
+  hosting platform.
 
 ## Direction for later work
 

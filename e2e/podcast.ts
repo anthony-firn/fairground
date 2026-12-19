@@ -203,7 +203,8 @@ try {
     const blob = blobs.get(path.basename(new URL(String(input)).pathname).split('.')[0]);
     if (!blob) return new Response('missing', { status: 404 });
     const range = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get('Range') ?? '');
-    return range ? new Response(new Uint8Array(blob.body.subarray(Number(range[1]), Number(range[2]) + 1)), { status: 206 }) : new Response(new Uint8Array(blob.body));
+    const headers = { 'Content-Type': blob.type };
+    return range ? new Response(new Uint8Array(blob.body.subarray(Number(range[1]), Number(range[2]) + 1)), { status: 206, headers }) : new Response(new Uint8Array(blob.body), { headers });
   };
   const gw = createGateway({ relays: [relay.url], base: '/fairground', appUrl: 'https://app.test/', fetch: fileFetch, cacheSeconds: 0 });
   const slug = tag(show, 'd')![1];

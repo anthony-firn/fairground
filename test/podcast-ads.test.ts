@@ -17,7 +17,7 @@ import {
   trackedUrl,
   type Spot,
 } from '../src/ads.ts';
-import { createGateway, parseRange, stitchPlan } from '../src/gateway.ts';
+import { createGateway, parseRange, publicHttpsUrl, STITCH_LIMITS, stitchPlan, streamSegments } from '../src/gateway.ts';
 import { membersFrom } from '../src/network.ts';
 import { mp3Layout, mp3OffsetAt } from '../src/mp3.ts';
 import {
@@ -50,8 +50,9 @@ const fileFetch: typeof fetch = async (input, init) => {
   const bytes = FILES[String(input)];
   if (!bytes) return new Response('missing', { status: 404 });
   const range = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get('Range') ?? '');
-  if (!range) return new Response(bytes.slice(), { status: 200 });
-  return new Response(bytes.slice(Number(range[1]), Number(range[2]) + 1), { status: 206 });
+  const headers = { 'Content-Type': 'audio/mpeg' };
+  if (!range) return new Response(bytes.slice(), { status: 200, headers });
+  return new Response(bytes.slice(Number(range[1]), Number(range[2]) + 1), { status: 206, headers });
 };
 
 const [creator, brand, stranger] = [actor(), actor(), actor()];
@@ -244,6 +245,61 @@ test('stitching: the ID3 tag, then reads spliced at frame boundaries, and the In
   assert.equal(stitchPlan(parseEpisode(episodeEvent)!, b2), undefined, 'a read at another sample rate is not spliced in');
 });
 
+test('a read plays only with a real deal: the advertiser’s signed offer, made to this creator', () => {
+  const { offer, acceptance } = deal();
+  const ctx = { now: T0 + DAY, approvals: [], pqKeyOf };
+  assert.equal(breaksFor(media, [parsePlacement(placementFor(acceptance))!], { ...ctx, acceptances: [acceptance] }).length, 2);
+  // The creator rewrites the brand's offer without the brand's signature, so any read can claim that sponsor.
+  const forged = createAcceptance(creator.nostrKey, creator.pq, parseOffer({ ...fromRelay(offer), content: 'Whatever I say' })!, payTo, T0 + 100);
+  assert.equal(breaksFor(media, [parsePlacement(placementFor(forged))!], { ...ctx, acceptances: [forged] }).length, 0, 'not with an offer the advertiser didn’t sign');
+  const elsewhere = createOffer(brand.nostrKey, brand.pq, { ...parseOffer(offer)!, slug: 'for-someone-else', creator: stranger.pubkey, created_at: T0 });
+  const taken = createAcceptance(creator.nostrKey, creator.pq, parseOffer(elsewhere)!, payTo, T0 + 100);
+  assert.equal(breaksFor(media, [parsePlacement(placementFor(taken))!], { ...ctx, acceptances: [taken] }).length, 0, 'not with an offer made to someone else');
+});
+
+test('stitched downloads fetch only public HTTPS audio, within size limits', async () => {
+  for (const url of ['https://127.0.0.1/a.mp3', 'https://[::1]/a.mp3', 'https://169.254.169.254/latest/meta-data', 'https://10.1.2.3/a.mp3', 'https://192.168.0.2/a.mp3',
+    'https://100.64.0.1/a.mp3', 'https://localhost/a.mp3', 'https://metadata.google.internal/a', 'https://intranet/a.mp3', 'http://files.test/a.mp3', 'https://files.test:8443/a.mp3',
+    'https://2130706433/a.mp3', 'https://[::ffff:127.0.0.1]/a.mp3', 'https://[fd00::1]/a.mp3', 'https://[fe80::1]/a.mp3', 'https://user:pw@files.test/a.mp3', 'not a url']) {
+    assert.equal(publicHttpsUrl(url), false, url);
+  }
+  for (const url of ['https://files.test/episode.mp3', 'https://blossom.band/x.mp3', 'https://8.8.8.8/a.mp3', 'https://[2606:4700::1]/a.mp3']) assert.equal(publicHttpsUrl(url), true, url);
+
+  const { acceptance } = deal();
+  const ctx = { now: T0 + DAY, acceptances: [acceptance], approvals: [], pqKeyOf };
+  const ep = parseEpisode(episodeEvent)!;
+  const withSpot = (s: Spot, m = media) => breaksFor(m, [parsePlacement(placementFor(acceptance, { spots: [s] }))!], ctx);
+  assert.ok(stitchPlan(ep, withSpot(spot)));
+  assert.equal(stitchPlan(ep, withSpot({ ...spot, url: 'https://169.254.169.254/latest/meta-data' })), undefined, 'no read from a link-local address');
+  assert.equal(stitchPlan({ ...ep, audio: { ...ep.audio, url: 'https://10.0.0.1/e.mp3' } }, withSpot(spot)), undefined, 'nor an episode on a private one');
+  assert.equal(stitchPlan({ ...ep, audio: { ...ep.audio, size: 1000 } }, withSpot(spot)), undefined, 'nor bytes past the episode’s declared size');
+  assert.equal(stitchPlan(ep, withSpot({ ...spot, mp3: { ...spot.mp3!, audioEnd: spot.mp3!.audioStart + STITCH_LIMITS.readBytes + 1 } })), undefined, 'nor a read over the size limit');
+  for (const mp3 of [{ ...spot.mp3!, audioEnd: Infinity }, { ...spot.mp3!, audioStart: -100 }]) {
+    assert.equal(parsePlacement(placementFor(acceptance, { spots: [{ ...spot, mp3 }] }))!.spots[0].mp3, undefined, 'endless or negative byte ranges aren’t a layout');
+  }
+  const marks = Array.from({ length: 50 }, (_, i) => ({ at: i + 1, byteOffset: episodeLayout.audioStart + 400 * (i + 1) }));
+  const many = stitchPlan(ep, withSpot(spot, { ...media, marks }))!;
+  assert.equal(many.filter((s) => s.url === spot.url).length, STITCH_LIMITS.reads, 'mid-roll marks can’t multiply the reads without limit');
+
+  // Each hop of a redirect is checked, a few hops at most, and only audio comes back.
+  const host: typeof fetch = async (input, init) => {
+    assert.equal(init?.redirect, 'manual');
+    const to = (location: string) => new Response(null, { status: 302, headers: { Location: location } });
+    switch (String(input)) {
+      case 'https://files.test/inside': return to('http://10.0.0.1/secret');
+      case 'https://files.test/loop': return to('/loop');
+      case 'https://files.test/page': return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
+      case 'https://files.test/moved': return to('https://files.test/spot.mp3');
+      default: return fileFetch(input, init);
+    }
+  };
+  const read = (url: string) => new Response(streamSegments([{ url, start: 0, end: 10 }], 0, 9, host)).arrayBuffer();
+  await assert.rejects(read('https://files.test/inside'), /public HTTPS/);
+  await assert.rejects(read('https://files.test/loop'), /redirects/);
+  await assert.rejects(read('https://files.test/page'), /audio/);
+  assert.equal((await read('https://files.test/moved')).byteLength, 10);
+});
+
 test('byte ranges', () => {
   assert.deepEqual(parseRange('bytes=0-99', 1000), [0, 99]);
   assert.deepEqual(parseRange('bytes=900-', 1000), [900, 999]);
@@ -308,6 +364,12 @@ test('the gateway serves feeds, redirects plain downloads, and stitches reads in
     const health = await gw(new Request('https://gw.test/fg/health'));
     assert.equal(health.status, 200);
     assert.equal((await health.json()).relays[0].ok, true);
+    // Each show has a daily budget of stitched bytes; past it, downloads go to the creator's file without reads.
+    const tight = createGateway({ relays: [relay.url], base: '/fg', appUrl: 'https://app.test/', fetch: fileFetch, now: () => T0 + DAY, cacheSeconds: 0, dailyStitchBytes: expected.length });
+    assert.equal((await tight(new Request(enclosure))).status, 200);
+    const over = await tight(new Request(enclosure));
+    assert.equal(over.status, 302, 'over the budget, no more bytes stream through the gateway');
+    assert.equal(over.headers.get('Location'), 'https://files.test/episode.mp3');
     const blockedGw = createGateway({ relays: [relay.url], base: '/fg', appUrl: 'https://app.test/', fetch: fileFetch, blocked: [creator.pubkey] });
     assert.equal((await blockedGw(new Request(`https://gw.test/fg/podcast/${npub}/test-show.xml`))).status, 404, 'operators can take a show down');
 

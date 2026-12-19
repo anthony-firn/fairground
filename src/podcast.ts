@@ -179,7 +179,7 @@ export function parseMp3Tag(t: string[] | undefined): EpisodeInput['mp3'] {
   if (!t) return undefined;
   const [version, sampleRate, channels, id3End, audioStart, audioEnd] = t.slice(1).map(Number);
   if (![1, 2, 2.5].includes(version) || !(sampleRate > 0) || (channels !== 1 && channels !== 2)) return undefined;
-  if (![id3End, audioStart, audioEnd].every(Number.isSafeInteger) || !(id3End <= audioStart && audioStart < audioEnd)) return undefined;
+  if (![id3End, audioStart, audioEnd].every(Number.isSafeInteger) || !(0 <= id3End && id3End <= audioStart && audioStart < audioEnd)) return undefined;
   return { version: version as 1 | 2 | 2.5, sampleRate, channels, id3End, audioStart, audioEnd };
 }
 

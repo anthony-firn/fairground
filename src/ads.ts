@@ -14,7 +14,7 @@
 import { finalizeEvent, verifyEvent, type Event } from 'nostr-tools/pure';
 import { KIND } from './kinds.ts';
 import { signHybrid, verifyHybrid, verifyPq, type KeyLookup, type PqKeys } from './pq.ts';
-import { acceptedOffer, parseOffer, type Offer } from './sponsorship.ts';
+import { acceptedOffer, checkDeal, parseOffer, type Offer } from './sponsorship.ts';
 import type { BreakMark } from './podcast.ts';
 import { markedEvent, now, tag, tagValue } from './tags.ts';
 
@@ -219,7 +219,7 @@ function parseSpot(t: string[]): Spot | undefined {
   if (!url?.startsWith('https://') || !/^(audio|video)\//.test(type ?? '') && !/mpegurl/i.test(type ?? '')) return undefined;
   const spot: Spot = { url, type, duration: Number(duration) > 0 ? Number(duration) : undefined };
   const mp3 = [version, sampleRate, channels, audioStart, audioEnd].map(Number);
-  if (version && [1, 2, 2.5].includes(mp3[0]) && mp3[1] > 0 && (mp3[2] === 1 || mp3[2] === 2) && Number.isSafeInteger(mp3[3]) && mp3[4] > mp3[3]) {
+  if (version && [1, 2, 2.5].includes(mp3[0]) && mp3[1] > 0 && (mp3[2] === 1 || mp3[2] === 2) && Number.isSafeInteger(mp3[3]) && mp3[3] >= 0 && Number.isSafeInteger(mp3[4]) && mp3[4] > mp3[3]) {
     spot.mp3 = { version: mp3[0] as 1 | 2 | 2.5, sampleRate: mp3[1], channels: mp3[2] as 1 | 2, audioStart: mp3[3], audioEnd: mp3[4] };
   }
   return spot;
@@ -341,7 +341,11 @@ export interface BreakContext {
 /** Ads per break; more than this and listeners skip. */
 export const MAX_ADS_PER_BREAK = 3;
 
-/** Whether a placement may play now: in its dates, with a real deal behind it, and approved if the deal requires it. */
+/**
+ * Whether a placement may play now: in its dates, with a real deal behind it (`checkDeal`: the advertiser signed the
+ * offer, made it to this creator, and the creator accepted and placed it), and approved if the deal requires it.
+ * `ctx.pqKeyOf` needs the creator's and the advertiser's keys.
+ */
 export function isLive(p: Placement, ctx: BreakContext): boolean {
   const t = ctx.now ?? now();
   if (t < p.start || t >= p.end) return false;
@@ -349,6 +353,8 @@ export function isLive(p: Placement, ctx: BreakContext): boolean {
   const embedded = acceptance && acceptedOffer(acceptance);
   const offer = embedded && parseOffer(embedded);
   if (!offer || offer.advertiser !== p.advertiser) return false;
+  const deal = checkDeal({ offer: embedded, acceptance, delivery: p.event }, { pqKeyOf: ctx.pqKeyOf });
+  if (deal.stage !== 'delivered' || deal.problems.length) return false;
   const verdict = approvalOf(p, ctx.approvals, ctx.pqKeyOf);
   if (verdict === 'changes') return false;
   return !offer.terms?.approval || verdict === 'approved';
