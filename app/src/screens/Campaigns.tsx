@@ -28,7 +28,8 @@ import { insertionPrice, parseMediaKit, type MediaKit } from '@core/mediakit.ts'
 import { MEMO } from '@core/memos.ts';
 import { formatUsd, parseUsd } from '@core/pricing.ts';
 import { RAIL } from '@core/rails/algorand.ts';
-import { acceptedOffer, createOffer, createPaymentReceipt, parseOffer, type Offer } from '@core/sponsorship.ts';
+import type { KeyLookup } from '@core/pq.ts';
+import { acceptedOffer, createOffer, createPaymentReceipt, parseOffer, validDeal, type Offer } from '@core/sponsorship.ts';
 import { markedEvent, tag, tagValue } from '@core/tags.ts';
 import { DonationSheet } from '../components/DonationSheet.tsx';
 import { PayDialog } from '../components/PayDialog.tsx';
@@ -337,6 +338,7 @@ function CreatorRow({ offer, acceptance, placement, approvals, receipt, onChange
         <div className="row wrap">
           <button type="button" className="btn small" onClick={() => setReviewing(true)}>{stage === 'review' ? 'Review the read' : 'Hear the read'}</button>
           {!receipt && stage !== 'review' && stage !== 'changes' && <button type="button" className="btn small primary" onClick={() => setPaying(true)}>Pay {usd(due.amount)}</button>}
+          {acceptance && <span className="small muted">to <Name pubkey={acceptance.pubkey} /></span>}
         </div>
       )}
       {reviewing && placement && (
@@ -390,6 +392,12 @@ export function CampaignPage({ slug }: { slug: string }) {
     if (!key) return;
     loadPlacements({ '#e': key.split(',') }).then(setData, () => undefined);
   }, [key, version]);
+  // Acceptances and placements can be published by anyone: rows use only deals that check out (validDeal).
+  const [pqKeyOf, setPqKeyOf] = useState<KeyLookup>();
+  const signers = [...new Set([account.pubkey, ...acceptances.map((a) => a.pubkey), ...data.placements.map((p) => p.creator)])].join();
+  useEffect(() => {
+    pqKeys(signers.split(',')).then((lookup) => setPqKeyOf(() => lookup), () => undefined);
+  }, [signers]);
   const [results, setResults] = useState<Results>(() => load<Results>(`campaignResults:${slug}`, {}));
 
   if (!campaign) return <><TopBar title="Campaign" back={() => navigate('/promote')} />{campaigns.loading ? <div className="skeleton" /> : <p className="page muted">This campaign isn’t available.</p>}</>;
@@ -452,10 +460,11 @@ export function CampaignPage({ slug }: { slug: string }) {
         <h2>Creators</h2>
         {!offers.length && <p className="small muted">No offers yet. Pick creators below.</p>}
         {offers.map((o) => {
-          const acc = acceptances.find((a) => acceptedOffer(a)?.id === o.event.id || markedEvent(a, 'offer') === o.event.id);
+          const deal = pqKeyOf ? validDeal(o.event, acceptances, data.placements.map((p) => p.event), { pqKeyOf }) : {};
+          const acc = deal.acceptance;
           return (
             <CreatorRow key={o.event.id} offer={o} acceptance={acc}
-              placement={acc && data.placements.find((p) => p.acceptanceId === acc.id)} approvals={data.approvals}
+              placement={deal.delivery && data.placements.find((p) => p.event.id === deal.delivery!.id)} approvals={data.approvals}
               receipt={acc && receipts.events.find((r) => markedEvent(r, 'acceptance') === acc.id)} onChanged={() => setVersion((v) => v + 1)} />
           );
         })}

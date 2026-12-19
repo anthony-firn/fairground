@@ -68,6 +68,14 @@ modify signed hosting examples. Run `python3 tools/test_legal.py` and
    No registration, filing, outreach, donation or interview was represented as
    completed or required solely because this release exists.
 
+## December 19, 2026 audit fixes
+
+A code-reading audit found the problems below; each fix has a test that shows the attack.
+
+- Campaign rows (`app/src/screens/Campaigns.tsx`) show and pay only an acceptance and a read that pass `checkDeal`
+  (`validDeal` in `src/sponsorship.ts`): by the creator the offer was made to, post-quantum signed, before the
+  deadline. Anyone else's acceptance or read for the same offer is left out, and Pay names who it pays.
+
 ## Direction for later work
 
 Prefer small, independently testable Rust modules with narrow interfaces over a

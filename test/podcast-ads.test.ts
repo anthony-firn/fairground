@@ -34,7 +34,7 @@ import {
 import { keyLookup } from '../src/pq.ts';
 import { FIXED_INDEX, parseUsd } from '../src/pricing.ts';
 import { encodeAddress, RAIL } from '../src/rails/algorand.ts';
-import { checkDeal, createAcceptance, createOffer, parseOffer, type OfferTerms } from '../src/sponsorship.ts';
+import { checkDeal, createAcceptance, createOffer, parseOffer, validDeal, type OfferTerms } from '../src/sponsorship.ts';
 import { startDevRelay } from '../tools/dev-relay.ts';
 import { actor, DAY, fromRelay } from './helpers.ts';
 
@@ -169,6 +169,27 @@ test('a host-read deal is delivered by a placement, checked against the offer’
   const late = placementFor(acceptance, { end: T0 + 90 * DAY });
   assert.match(checkDeal({ offer, acceptance, delivery: late }, { pqKeyOf }).problems[0], /dates/);
   assert.throws(() => placementFor(acceptance, { label: 'Acme' }), /disclose/);
+});
+
+test('a campaign row shows and pays only the creator the offer was made to', () => {
+  const { offer, acceptance } = deal();
+  const theirs = encodeAddress(randomBytes(32));
+  // Anyone can copy the public offer into an acceptance with their own address, accept "first" and place a read.
+  const impostor = fromRelay(createAcceptance(stranger.nostrKey, stranger.pq, parseOffer(offer)!, theirs, T0 + 50));
+  const placed = (by: typeof creator, acc: typeof acceptance) => fromRelay(createPlacement(by.nostrKey, {
+    acceptance: acc, slots: ['pre'], start: T0, end: T0 + 28 * DAY, shows: [], video: false, spots: [spot], label: 'Sponsored by Acme', created_at: T0 + 200,
+  }, by.pq));
+  const impostorRead = placed(stranger, impostor);
+  const opts = { pqKeyOf };
+
+  assert.deepEqual(validDeal(offer, [impostor], [impostorRead], opts), {}, 'only an impostor accepted: nothing to show or pay');
+  const both = validDeal(offer, [impostor, acceptance], [impostorRead], opts);
+  assert.equal(both.acceptance?.id, acceptance.id, 'the real creator’s acceptance wins even when the impostor’s comes first');
+  assert.equal(both.delivery, undefined, 'the impostor’s read is not the creator’s delivery, so there is no Pay button');
+  const hijack = placed(stranger, acceptance);
+  assert.equal(validDeal(offer, [acceptance], [hijack], opts).delivery, undefined, 'a read by someone else for the real acceptance is dropped');
+  const real = placed(creator, acceptance);
+  assert.deepEqual(validDeal(offer, [impostor, acceptance], [impostorRead, hijack, real], opts), { acceptance, delivery: real });
 });
 
 const media = { creator: creator.pubkey, kind: 'audio' as const, show: showAddr, duration: 10, marks: [{ at: 5, byteOffset: MID }] };

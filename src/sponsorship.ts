@@ -287,6 +287,29 @@ export function checkDeal(deal: Deal, { pqKeyOf, rails = RAILS }: DealOptions): 
   return receiptIssue ? stop('delivered', receiptIssue) : stop('receipted');
 }
 
+/**
+ * The deal behind one of the caller's offers, picked from events anyone can publish: only an acceptance and a delivery
+ * that `checkDeal` passes, so they come from the creator the offer was made to. A delivered deal wins, then the earliest
+ * acceptance. Anything else is left out, so it is never shown or paid.
+ */
+export function validDeal(offer: Event, acceptances: Event[], deliveries: Event[], opts: DealOptions): { acceptance?: Event; delivery?: Event } {
+  const passes = (d: Deal, stage: Stage) => {
+    const c = checkDeal(d, opts);
+    return c.stage === stage && !c.problems.length;
+  };
+  let best: { acceptance?: Event; delivery?: Event } = {};
+  const sorted = acceptances.filter((a) => markedEvent(a, 'offer') === offer.id).sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1));
+  for (const acceptance of sorted) {
+    if (!passes({ offer, acceptance }, 'accepted')) continue;
+    const delivery = deliveries
+      .filter((d) => markedEvent(d, 'sponsorship') === acceptance.id && passes({ offer, acceptance, delivery: d }, 'delivered'))
+      .sort((a, b) => b.created_at - a.created_at)[0];
+    if (delivery) return { acceptance, delivery };
+    if (!best.acceptance) best = { acceptance };
+  }
+  return best;
+}
+
 export interface PaymentOptions extends DealOptions {
   attestations: Event[];
   indexPolicy: IndexPolicy;
