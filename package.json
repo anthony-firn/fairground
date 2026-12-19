@@ -34,10 +34,10 @@
     "@types/node": "^26.6.5",
     "@types/ws": "^8.18.2",
     "algosdk": "^3.9.0",
-    "fast-xml-parser": "^5.11.2",
+    "fast-xml-parser": "^5.12.1",
     "playwright": "^1.64.1",
     "typescript": "^7.0.2",
-    "ws": "^8.22.0"
+    "ws": "^8.23.4"
   },
   "workspaces": [
     "app"
