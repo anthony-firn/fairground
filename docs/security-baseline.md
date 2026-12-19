@@ -83,6 +83,11 @@ A code-reading audit found the problems below; each fix has a test that shows th
 - Network parameters from the Algorand node are refused unless they name mainnet (genesis id and hash) and ask for at
   most 10,000 microALGO per transaction (`MAX_FEE` in `src/wallet.ts`, 10x the minimum fee). Before, a node could
   make every payment, opt-in and pass-through transaction burn the ALGO balance as fees.
+- Router quotes are refused, before anything is signed, unless they price one ALGO between $0.03 and $10
+  (`ALGO_PRICE_BAND` in `src/swap.ts`). The band is independent of the router: ALGO has traded between about $0.07
+  (March 2026) and about $3.5 (June 2019). It stops a compromised router API from taking a deposit for next to nothing
+  (before, a quote of 10 micro-dollars for 10 ALGO passed every check); it does not detect a worse-than-market price
+  inside the band. A second live price source, such as a pool read from algod, would tighten it.
 
 ## Direction for later work
 

@@ -7,7 +7,7 @@ import { createGateway } from '../src/gateway.ts';
 import { authHeader, verifyAuthHeader } from '../src/httpauth.ts';
 import { createAlgorandUsdcRail, USDC_ASSET_ID } from '../src/rails/algorand.ts';
 import { createRamp, sellOrderProblem } from '../src/ramp.ts';
-import { minReceive, prepareSwap, quoteSwap, ROUTER_APP, signSwap, swapProblem } from '../src/swap.ts';
+import { minReceive, prepareSwap, quoteProblem, quoteSwap, ROUTER_APP, signSwap, swapProblem } from '../src/swap.ts';
 import { confirmed, convertibleAlgo, feesLeft, MAX_FEE, needsFeeTopUp, RESERVE_MICROALGOS, sign, submit, suggestedParams, usdcPayment, walletKeys, walletState } from '../src/wallet.ts';
 import { startDevRelay } from '../tools/dev-relay.ts';
 import { ALGOD, createFakeChain, createFakeRouter, INDEXER } from './fakechain.ts';
@@ -93,6 +93,22 @@ test('the wallet refuses router transactions that do anything but the quoted swa
   assert.match(tamper(2, (t) => ((t.apaa as Uint8Array[])[1] = algosdk.encodeUint64(0))) ?? '', /wrong asset/);
   assert.match(tamper(1, (t) => (t.fee = 1_000_000n)) ?? '', /fees/);
   assert.match(swapProblem(raw, walletKeys(generateSecretKey()).address, q) ?? '', /isn’t from this wallet/);
+});
+
+test('a router quoting ALGO outside $0.03 to $10 is refused before anything is signed', async () => {
+  const keys = walletKeys(generateSecretKey());
+  // A compromised router API offers one micro-dollar per ALGO for the whole deposit.
+  const thief = createFakeRouter(0.000001);
+  await assert.rejects(quoteSwap(0, USDC_ASSET_ID, 10_000_000n, thief.fetch, thief.api), /outside/);
+  await assert.rejects(quoteSwap(USDC_ASSET_ID, 0, 1_000_000n, createFakeRouter(50).fetch, thief.api), /outside/, 'nor may it charge $50 per ALGO');
+  const honest = createFakeRouter(0.1);
+  const q = await quoteSwap(0, USDC_ASSET_ID, 10_000_000n, honest.fetch, honest.api);
+  const raw = await prepareSwap(keys.address, q, honest.fetch, honest.api);
+  assert.equal(swapProblem(raw, keys.address, q), undefined);
+  assert.match(swapProblem(raw, keys.address, { ...q, quote: 1n }) ?? '', /outside/, 'the check before signing applies the same bound');
+  assert.equal(quoteProblem({ from: 0, to: USDC_ASSET_ID, amount: 1_000_000n, quote: 30_000n }), undefined, '$0.03 per ALGO is the floor');
+  assert.equal(quoteProblem({ from: 0, to: USDC_ASSET_ID, amount: 1_000_000n, quote: 10_000_000n }), undefined, '$10 per ALGO is the ceiling');
+  assert.match(quoteProblem({ from: 0, to: 12345, amount: 1_000_000n, quote: 100_000n }) ?? '', /ALGO and USDC/);
 });
 
 test('paying from the wallet sends USDC with the memo, and the existing payment checks find it', async () => {

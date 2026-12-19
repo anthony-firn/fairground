@@ -9,6 +9,7 @@
 import { applicationAddress, decodeTxn, signRaw, type Txn } from './algotx.ts';
 import { base64 } from '@scure/base';
 import { addressKey } from './algotx.ts';
+import { USDC_ASSET_ID } from './rails/algorand.ts';
 
 export const ROUTER_APP = 3279848327n;
 export const ROUTER_API = 'https://api.folksrouter.io/v2';
@@ -17,6 +18,12 @@ export const ROUTER_FEE_BPS = 10;
 /** The most a conversion may come in under its quote. */
 export const SLIPPAGE_BPS = 50;
 export const MAX_SWAP_FEES = 20_000n;
+/**
+ * A bound on the router's price that doesn't come from the router, in micro-dollars per ALGO: $0.03 to $10. ALGO has
+ * traded between about $0.07 (March 2026) and about $3.5 (June 2019), so honest quotes pass. A compromised router API
+ * can still quote a worse price inside the band, but it can't take a deposit for next to nothing.
+ */
+export const ALGO_PRICE_BAND = { min: 30_000n, max: 10_000_000n };
 const SELECTOR = { forward: 'f06714c8', fixedInputEnd: '7dde205e' };
 
 export interface SwapQuote {
@@ -41,11 +48,24 @@ async function call(url: string, fetchImpl: Fetch): Promise<unknown> {
   return body.result;
 }
 
-/** A price for converting `amount` of one asset (0 for ALGO) into another. */
+/** Why a quote's price can't be trusted: not ALGO against USDC, or one ALGO priced outside `ALGO_PRICE_BAND`. */
+export function quoteProblem(q: Pick<SwapQuote, 'from' | 'to' | 'amount' | 'quote'>): string | undefined {
+  const pair = q.from === 0 && q.to === USDC_ASSET_ID ? [q.amount, q.quote] : q.from === USDC_ASSET_ID && q.to === 0 ? [q.quote, q.amount] : undefined;
+  if (!pair) return 'the router is only used between ALGO and USDC';
+  const [algo, usdc] = pair;
+  if (algo <= 0n || usdc <= 0n || usdc * 1_000_000n < algo * ALGO_PRICE_BAND.min || usdc * 1_000_000n > algo * ALGO_PRICE_BAND.max) {
+    return 'its price for ALGO is outside $0.03 to $10';
+  }
+}
+
+/** A price for converting `amount` of one asset (0 for ALGO) into another. Refused outside `ALGO_PRICE_BAND`. */
 export async function quoteSwap(from: number, to: number, amount: bigint, fetchImpl: Fetch = defaultFetch, api = ROUTER_API): Promise<SwapQuote> {
   const q = new URLSearchParams({ network: 'mainnet', fromAsset: String(from), toAsset: String(to), amount: amount.toString(), type: 'FIXED_INPUT', maxGroupSize: '16', feeBps: String(ROUTER_FEE_BPS) });
   const r = (await call(`${api}/fetch/quote?${q}`, fetchImpl)) as { quoteAmount: string; priceImpact: number; microalgoTxnsFee: number; txnPayload: string };
-  return { from, to, amount, quote: BigInt(r.quoteAmount), priceImpact: r.priceImpact, fees: BigInt(r.microalgoTxnsFee), payload: r.txnPayload };
+  const quote = { from, to, amount, quote: BigInt(r.quoteAmount), priceImpact: r.priceImpact, fees: BigInt(r.microalgoTxnsFee), payload: r.txnPayload };
+  const problem = quoteProblem(quote);
+  if (problem) throw new Error(`The exchange router’s quote was refused: ${problem}.`);
+  return quote;
 }
 
 /** The router's unsigned transactions for a quote. */
@@ -63,6 +83,8 @@ const same = (a: unknown, b: Uint8Array) => a instanceof Uint8Array && a.length 
 
 /** Why the router's transactions shouldn't be signed, or undefined if they do exactly what was asked. */
 export function swapProblem(raw: Uint8Array[], user: string, q: SwapQuote): string | undefined {
+  const price = quoteProblem(q);
+  if (price) return price;
   if (raw.length < 2 || raw.length > 16) return 'unexpected number of transactions';
   let txns: Txn[];
   try {

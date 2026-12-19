@@ -206,6 +206,9 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
   for Algorand's account minimum and fees, and converting the rest costs the router's 0.1% plus the exchange's fee and
   a little price movement (at most 0.5% below the quote, or the conversion fails). The provider's minimum purchase
   applies.
+- **The exchange router is trusted for its price, within a band.** The wallet checks every transaction Folks Router
+  asks it to sign and refuses any quote that prices ALGO outside $0.03 to $10, but inside that band it takes the
+  router's quote; a compromised router could still convert at a poor price there.
 - **Paying without a balance buys about 3% more ALGO than the payment**, against conversion costs and prices moving
   during checkout, plus 0.24 ALGO for minimums and fees; whatever is left goes to the recipient with the payment. Each
   card payment pays the provider's fee, so someone who pays often is better off keeping a balance, and a provider's
