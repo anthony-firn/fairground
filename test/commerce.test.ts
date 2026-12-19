@@ -163,6 +163,20 @@ test('a seller counts an order as paid only at their own address and prices, and
   assert.equal(checkOrders([fromBuyer(orderFor({ lines: [{ listing: '30402:someone:else', title: 'Bike', quantity: 1, unitPrice: '1' }] }))], terms)[0].due, undefined, 'unknown listings can’t be priced');
 });
 
+test('a listing the seller can not find leaves the price unchecked, not the order refused', () => {
+  const terms = sellerTerms([bike], [], [], payTo.address);
+  // Deleted, past the 200 listings loaded, or not returned by the relays this time.
+  const lines = [{ listing: `30402:${seller.pubkey}:old-lamp`, title: 'Lamp', quantity: 1, unitPrice: parseUsd('40').toString() }];
+  const gone = orderFor({ lines, total: parseUsd('40').toString() });
+  const [check] = checkOrders([fromBuyer(gone)], terms);
+  assert.deepEqual([check.due, check.refused, check.unchecked, check.problems], [undefined, false, ['Lamp'], []]);
+  const [elsewhere] = checkOrders([fromBuyer({ ...gone, payTo: { rail: RAIL, address: encodeAddress(randomBytes(32)) } })], terms);
+  assert.equal(elsewhere.refused, true, 'an order that pays someone else is still refused');
+  const ui = readFileSync(new URL('../app/src/screens/Orders.tsx', import.meta.url), 'utf8');
+  assert.match(ui, /check\.refused \? 'No payment can count for this order/);
+  assert.match(ui, /due === undefined \? `Couldn't check the price of/);
+});
+
 test('someone who copies a paid order number from the public memo can not take the order away from its buyer', () => {
   const terms = sellerTerms([bike], [], [], payTo.address);
   const honest = orderFor();

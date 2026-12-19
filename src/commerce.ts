@@ -355,8 +355,12 @@ function priceFor(terms: SellerTerms, buyer: string, listing: string): bigint | 
 
 export interface OrderCheck {
   order: Order;
-  /** What the seller is owed at their own prices; undefined when no payment can count for this order. */
+  /** What the seller is owed at their own prices; undefined when it is refused or a price can't be checked. */
   due?: bigint;
+  /** No payment can count for this order: it pays someone else, or its number isn't its sender's. */
+  refused: boolean;
+  /** Titles of lines whose listing or quote wasn't found (deleted, or not loaded), so their price can't be checked. */
+  unchecked: string[];
   problems: string[];
 }
 
@@ -391,18 +395,19 @@ export function checkOrders(received: ReceivedOrder[], terms: SellerTerms): Orde
     const own = proven(r) ? u.proven === 1 : order.nonce === undefined && u.all === 1;
     if (order.nonce !== undefined && !proven(r)) problems.push("Its order number wasn't made by the person who sent it, so no payment can be matched to it.");
     else if (!own) problems.push('Its order number is used by another order too, so no payment can be matched to it.');
-    let due: bigint | undefined = 0n;
+    const refused = !ours || !own;
+    const unchecked: string[] = [];
+    let due = 0n;
     for (const l of order.lines) {
       const price = priceFor(terms, r.from, l.listing);
       if (price === undefined) {
-        problems.push(`“${l.title}” isn’t one of your listings or quotes.`);
-        due = undefined;
+        unchecked.push(l.title);
         continue;
       }
       if (BigInt(l.unitPrice) !== price) problems.push(`“${l.title}” is priced at $${formatUsd(BigInt(l.unitPrice))}; yours is $${formatUsd(price)}.`);
-      if (due !== undefined) due += price * BigInt(l.quantity);
+      due += price * BigInt(l.quantity);
     }
-    return { order, due: ours && own ? due : undefined, problems };
+    return { order, due: refused || unchecked.length ? undefined : due, refused, unchecked, problems };
   });
 }
 

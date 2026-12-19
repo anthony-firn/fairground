@@ -124,8 +124,9 @@ function IncomingOrder({ order, check, buyer, at, messages }: { order: Order; ch
       <span className="small">{usd(BigInt(order.total))} · {order.fulfillment} · {timeAgo(at)}</span>
       {order.note && <p className="small" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{order.note}</p>}
       {check && check.problems.length > 0 && <p className="small bad" style={{ margin: 0 }}>{check.problems.join(' ')}</p>}
-      <span className={`small ${complete ? 'good' : 'warn'}`}>
-        {!check ? 'Checking payment…' : due === undefined ? 'No payment can count for this order. Don’t hand anything over on it.'
+      <span className={`small ${complete ? 'good' : check && !check.refused && check.unchecked.length ? 'muted' : 'warn'}`}>
+        {!check ? 'Checking payment…' : check.refused ? 'No payment can count for this order. Don’t hand anything over on it.'
+          : due === undefined ? `Couldn't check the price of ${check.unchecked.map((t) => `"${t}"`).join(', ')}: it isn't among the listings and quotes this app found for you (deleted, or not on your relays), so payment isn't confirmed here. Check it yourself before handing anything over.`
           : paid === undefined ? 'Checking payment…' : complete ? `Paid ${usd(paid)}, confirmed on the chain` : paid > 0n ? `Partly paid: ${usd(paid)} of ${usd(due)}` : 'Not paid yet'}
       </span>
       <div className="row wrap">
