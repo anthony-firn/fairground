@@ -38,7 +38,7 @@ function Identity({ title, who, wallet }: { title: string; who: LeafIdentity; wa
       <div><span className="tiny muted">Public key</span><p className="mono">{who.npub}</p></div>
       <div><span className="tiny muted">Wallet address</span><p className="mono">{who.wallet}</p></div>
       <span className="small">
-        {wallet === undefined ? 'Checking the wallet…' : wallet === 'unavailable' ? 'The wallet balance could not be checked.'
+        {wallet === undefined ? 'Checking the wallet...' : wallet === 'unavailable' ? 'The wallet balance could not be checked.'
           : `Wallet: ${balance(wallet.usdc)} in digital dollars, ${algos(wallet.algo)} ALGO`}
       </span>
     </div>
@@ -55,7 +55,7 @@ const Page = ({ children }: { children: ReactNode }) => (
 function Leaf() {
   const view = useSyncExternalStore(receiver.subscribe, receiver.view);
   if (view.at === 'no-opener') return <Page><p>Open this from your Evolve account page.</p></Page>;
-  if (view.at === 'waiting') return <Page><p className="muted">Waiting for your Evolve account page…</p></Page>;
+  if (view.at === 'waiting') return <Page><p className="muted">Waiting for your Evolve account page...</p></Page>;
   if (view.at === 'done') return <Page><p>Done. You can close this window.</p></Page>;
 
   const { incoming, device, wallets, decision, changed, confirming } = view;
@@ -105,7 +105,7 @@ function Leaf() {
         <>
           <p className="small">This device's account is kept: it has been used, or its wallet may hold money.</p>
           <button type="button" className="btn primary block" onClick={() => act('keep')}>Keep this device's account</button>
-          <button type="button" className="btn block" onClick={() => act('ask-erase')}>Replace it…</button>
+          <button type="button" className="btn block" onClick={() => act('ask-erase')}>Replace it...</button>
         </>
       )}
       {decision === 'vault' && (

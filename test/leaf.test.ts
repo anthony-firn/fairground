@@ -697,6 +697,13 @@ test('a username session or used flag that is not valid JSON still counts', () =
   assert.equal(app.leafDevice().read().used, true);
 });
 
+test('the leaf files use plain keyboard characters', () => {
+  for (const file of ['../src/leaf.ts', '../app/src/leaf.tsx', '../app/leaf/index.html', './leaf.test.ts']) {
+    const text = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /[^\t\n\x20-\x7e]/, file);
+  }
+});
+
 test('inert: nothing in the app links to /leaf/, and the page talks only to the account origin', () => {
   const appDir = new URL('../app/', import.meta.url);
   const files = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true })
