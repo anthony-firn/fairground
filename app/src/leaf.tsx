@@ -71,7 +71,8 @@ function Leaf() {
       {here}
       {evolve}
       <p><strong>Erase this device's account and use your Evolve account's instead?</strong></p>
-      <p className="small">Its keys are deleted from this device. Without its backup code, that account and any money in
+      <p className="small">Its keys, and everything else Fairground keeps on this device, are deleted, as signing out
+        does. Without its backup code, that account and any money in
         its wallet, or sent to it later, can't be recovered. Save the code somewhere safe first. Anyone with it is you, so
         keep it private.</p>
       <div className="card stack">

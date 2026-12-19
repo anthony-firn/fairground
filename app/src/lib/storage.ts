@@ -42,6 +42,17 @@ export function markUsed(): void {
   if (load<string | null>('used', null) !== '1') save('used', '1');
 }
 
+/** Removes everything Fairground keeps on this device, as signing out does (vaultSync.ts `signOutEverywhereLocal`). */
+export function removeAll(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i)?.startsWith(PREFIX)) keys.push(localStorage.key(i)!);
+    keys.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Nothing to remove.
+  }
+}
+
 export function remove(key: string): void {
   try {
     localStorage.removeItem(PREFIX + key);

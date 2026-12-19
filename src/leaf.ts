@@ -187,6 +187,8 @@ export interface LeafDevice {
   read(): Device;
   /** Stores the keys; true when they read back intact. */
   store(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean;
+  /** Removes everything Fairground keeps on this device, as signing out does. */
+  wipe(): void;
   markUsed(): void;
   /** The backup code of `account`, only while storage holds exactly it. */
   backupCode(account: DeviceAccount): string | undefined;
@@ -319,6 +321,8 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
       device.markUsed();
       return reply(req, 'signed-in', null);
     }
+    // Erasing a kept account takes the rest of its data on this device with it, as signing out does.
+    if (action === 'erase') device.wipe();
     if (device.store(req.nostrKey, req.pqSeed)) return reply(req, req.op === 'ensure' ? 'created' : 'signed-in', null);
     // Storage refused the keys: say "kept" only when this device's own account is still there, untouched.
     const kept = typeof view.device.account === 'object' && sameAccount(view.device, device.read());

@@ -9,7 +9,7 @@ import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import { leafIdentity, type Device, type LeafDevice } from '@core/leaf.ts';
 import { createPqBinding, generatePqKeys, type PqKeys } from '@core/pq.ts';
 import { walletState } from '@core/walletkey.ts';
-import { load, loadText, markUsed, save } from './storage.ts';
+import { load, loadText, markUsed, removeAll, save } from './storage.ts';
 
 export interface Account {
   nostrKey: Uint8Array;
@@ -127,7 +127,7 @@ const readBalance = (address: string) =>
 
 /** This device's side of the `/leaf/` page (`startLeafReceiver`, src/leaf.ts). */
 export function leafDevice(balance = readBalance): LeafDevice {
-  return { read: readDevice, store: storeLeafAccount, markUsed, backupCode: storedBackupCode, balance };
+  return { read: readDevice, store: storeLeafAccount, wipe: removeAll, markUsed, backupCode: storedBackupCode, balance };
 }
 
 /** Stores keys handed over by the Evolve account page, as `restoreAccount` does. True when they read back intact. */

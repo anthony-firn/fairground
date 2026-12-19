@@ -248,6 +248,10 @@ Object.defineProperty(globalThis, 'localStorage', {
       hooks.set?.();
     },
     removeItem: (k: string) => void store.delete(k),
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => [...store.keys()][i] ?? null,
   },
 });
 interface AccountModule {
@@ -689,6 +693,22 @@ test("confirm flow: the old account's backup code is shown, and Erase waits for 
   assert.equal(used(), '"1"');
   assert.equal(offer(page).device.used, true);
   assert.equal(offer(page).changed, false);
+});
+
+test("erase clears this device's other Fairground data, as signing out does", () => {
+  store.clear();
+  restoreOther();
+  store.set('fairground.payTo', '"SOMEADDRESS"');
+  store.set('fairground.settings', '{"theme":"dark"}');
+  store.set('another-app.data', 'kept');
+  const page = leafPage();
+  page.send(message());
+  page.act('ask-erase');
+  page.receiver.saved(true);
+  page.act('erase');
+  assert.deepEqual(page.results(), [result('created', null)]);
+  assert.deepEqual([...store.keys()].sort(), ['another-app.data', 'fairground.account', 'fairground.used']);
+  assert.equal(storedPubkey(), C3);
 });
 
 test('confirm flow: the second confirmation erases only the account it showed', () => {
