@@ -261,15 +261,17 @@ export function AccountScreen() {
   const [recovery, setRecovery] = useState('');
   const [showBackup, setShowBackup] = useState(false);
   const [passkeyPassword, setPasskeyPassword] = useState('');
+  const [withPasskey, setWithPasskey] = useState(false);
   const weak = password ? passwordProblem(password) : undefined;
   const passkeyOn = current?.wraps.some((w) => w.kind === 'passkey');
 
   async function create() {
     try {
       setProgress(0);
-      await createAccountVault(username, password, setProgress);
+      const code = await createAccountVault(username, password, setProgress, withPasskey);
       setCurrent(session());
-      toast('Saved. Sign in with this username and password on any device.');
+      if (code) setRecovery(code);
+      toast(code ? 'Saved. Sign in with your username, password and passkey on any device.' : 'Saved. Sign in with this username and password on any device.');
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -300,7 +302,7 @@ export function AccountScreen() {
             {passkeyOn ? <p className="small good">Passkey required to sign in.</p> : passkeysSupported() && (
               <div className="stack">
                 <strong>Require a passkey too</strong>
-                <p className="small muted" style={{ margin: 0 }}>Face ID, fingerprint or a security key. With it, your password alone can’t open your account.</p>
+                <p className="small muted" style={{ margin: 0 }}>Face ID, fingerprint or a security key. From then on, your password alone can’t open your account. Copies saved before stay open to your password, so keep it strong.</p>
                 <Field label="Confirm your password"><input type="password" autoComplete="current-password" value={passkeyPassword} onChange={(e) => setPasskeyPassword(e.target.value)} /></Field>
                 <button type="button" className="btn" disabled={!passkeyPassword || progress !== undefined} onClick={addPasskey}>Add a passkey</button>
               </div>
@@ -314,6 +316,12 @@ export function AccountScreen() {
             <Field label="Password" hint={weak ?? 'A long phrase works well.'}><input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
             <Field label="Password again"><input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
             <p className="tiny muted" style={{ margin: 0 }}>If you forget it, nobody can reset it. Keep it somewhere safe.</p>
+            {passkeysSupported() && (
+              <label className="row small">
+                <input type="checkbox" checked={withPasskey} onChange={(e) => setWithPasskey(e.target.checked)} />
+                <span>Require a passkey too (Face ID, fingerprint or a security key), so your password alone never opens your account.</span>
+              </label>
+            )}
             <button type="submit" className="btn primary" disabled={!username || !password || !!weak || password !== confirm || progress !== undefined}>Save account</button>
           </form>
         )}

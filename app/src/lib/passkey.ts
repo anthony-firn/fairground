@@ -1,7 +1,7 @@
 /**
  * Passkeys as a second factor without a server. WebAuthn's PRF extension gives a secret that only the passkey can
- * produce; it's mixed into the vault's key, so the password alone opens nothing. The passkey belongs to the site's
- * domain, and the iOS and Android apps need that domain verified for them.
+ * produce; it's mixed into the vault's key, so the password alone opens nothing published after it is added. The
+ * passkey belongs to the site's domain, and the iOS and Android apps need that domain verified for them.
  */
 import { randomBytes } from '@noble/hashes/utils.js';
 import { base64, base64urlnopad } from '@scure/base';

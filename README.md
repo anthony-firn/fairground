@@ -179,7 +179,7 @@ them, credit is grouped by operator, and each hop passes on a small share (about
 
 **Sign in anywhere without a server.** A username and password derive, through Argon2id, a key that finds and decrypts
 the account's vault on relays: keys, settings, AI interests, subscriptions, payout details, survey keys. A passkey
-(WebAuthn PRF) can be required as a real second factor, with a recovery code as fallback.
+(WebAuthn PRF) can be required as a real second factor, with a recovery code as fallback, from sign-up or later.
 
 ## Limits
 
@@ -240,6 +240,11 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
 - **No authenticator-app codes.** With no server to enforce them, anyone holding a copy of the vault could skip the
   check. A passkey's hardware secret does protect it. Passkeys in the iOS and Android apps need the evolvetech.dev
   domain verified for them (associated domains / asset links), which isn't set up yet.
+- **A passkey added later protects the vault from that moment on.** Adding it gives the vault a new key, so the
+  password alone opens nothing published afterwards. But vault versions published before are public and may have been
+  saved: each stays openable with the old password and holds what the account held then, including the account key
+  the wallet key comes from. Choosing the passkey at sign-up avoids this; otherwise only new account keys, and moving
+  funds to their wallet, remove that exposure.
 - **Wallet links open the payer's wallet one payment at a time** (ARC-26 has no grouped payments), so a donation split
   across several recipients takes several confirmations.
 - **The marketplace has no escrow and no dispute process.** Reviews can't be faked without paying, but a seller could pay

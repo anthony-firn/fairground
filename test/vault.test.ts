@@ -6,6 +6,7 @@ import {
   createVaultEvent,
   deriveCredentials,
   newRecoveryCode,
+  newVaultKey,
   normalizeUsername,
   openVault,
   parseVaultEvent,
@@ -73,6 +74,23 @@ test('with a passkey on, the password alone opens nothing; the recovery code sti
   assert.deepEqual(openVault(creds, file, { kind: 'recovery', secret: recoveryCodeBytes(code.toLowerCase()) }).contents, contents);
   assert.throws(() => openVault(creds, file, { ...passkey, secret: randomBytes(32) }));
   assert.throws(() => openVault(creds, file, { ...passkey, credentialId: 'cred-2' }));
+});
+
+test('adding a passkey re-keys the vault: an old password-only copy can’t open anything published after it', async () => {
+  const first = newVaultKey(creds, [{ kind: 'password' }]);
+  // A relay or scraper keeps the password-only version.
+  const saved = parseVaultEvent(fromRelay(createVaultEvent(creds, sealVault(creds, first.dataKey, contents, first.wraps))), creds.locator)!;
+  const passkey: Factor = { kind: 'passkey', secret: randomBytes(32), credentialId: 'cred-1', prfSalt: 'salt' };
+  const next = newVaultKey(creds, [passkey, { kind: 'recovery', secret: recoveryCodeBytes(newRecoveryCode()) }]);
+  const later = sealVault(creds, next.dataKey, { ...contents, recipe: 'Following' }, next.wraps);
+
+  // The limit, stated plainly: with the password, the old copy still opens and holds what the account held then.
+  assert.deepEqual(openVault(creds, saved, { kind: 'password' }).contents, contents);
+  // Its data key opens nothing newer, even spliced onto the new body.
+  assert.throws(() => openVault(creds, { ...later, wraps: saved.wraps }, { kind: 'password' }));
+  assert.notDeepEqual(next.dataKey, first.dataKey);
+  assert.equal(next.wraps.some((w) => w.kind === 'password'), false);
+  assert.equal(openVault<typeof contents>(creds, later, passkey).contents.recipe, 'Following');
 });
 
 test('re-sealing new contents keeps every way in', () => {

@@ -6,9 +6,10 @@
  * NIP-78 app-data event (kind 30078), which ordinary relays store.
  *
  * A second factor is a secret that never leaves the user's hardware, mixed into the wrapping key: a passkey's PRF output
- * (WebAuthn), with a printed recovery code as the fallback. Once a second factor is on, the password alone opens
- * nothing. Authenticator-app codes can't work this way: with no server to check them, anyone holding a copy of the vault
- * could skip the check.
+ * (WebAuthn), with a printed recovery code as the fallback. Adding one re-keys the vault (`newVaultKey`), so the password
+ * alone opens nothing published from then on. Copies published before it was added stay openable with the password, and
+ * hold what the account held then, its keys included. Authenticator-app codes can't work this way: with no server to
+ * check them, anyone holding a copy of the vault could skip the check.
  *
  * Argon2id and XChaCha20-Poly1305 are symmetric primitives, so a quantum computer gains little against them.
  */
@@ -116,6 +117,15 @@ export function wrapDataKey(creds: Credentials, dataKey: Uint8Array, factors: Fa
     ...seal(wrapKey(creds, f), dataKey, `${creds.locator}:${f.kind}`),
     ...(f.kind === 'passkey' ? { credentialId: f.credentialId, prfSalt: f.prfSalt } : {}),
   }));
+}
+
+/**
+ * A fresh data key, wrapped for each way of opening the vault. Use one whenever the ways in change: copies of the vault
+ * published before (relays keep them, anyone can save them) were wrapped for the old ways and hold only the old key.
+ */
+export function newVaultKey(creds: Credentials, factors: Factor[]): { dataKey: Uint8Array; wraps: WrapRecord[] } {
+  const dataKey = randomBytes(32);
+  return { dataKey, wraps: wrapDataKey(creds, dataKey, factors) };
 }
 
 /** Encrypts the contents under the data key, keeping the existing wraps. */

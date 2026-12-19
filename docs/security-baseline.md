@@ -97,6 +97,12 @@ A code-reading audit found the problems below; each fix has a test that shows th
   creator can no longer label reads with an offer the advertiser didn't sign. Not covered: a public name that
   resolves to a private address (edge platforms have no DNS lookup), and per-IP rate limits, which are left to the
   hosting platform.
+- Adding a passkey (or recovery code) gives the vault a new data key (`newVaultKey` in `src/vault.ts`). Before, the
+  key never changed, so anyone who had saved a password-only version could, with the password, decrypt every later
+  version too. A vault can now require the passkey from sign-up, so no password-only copy is ever published. Another
+  device that was signed in before the passkey was added no longer republishes a password-only vault: sync stops
+  there until it signs in again. Remaining limit: versions published before the passkey stay openable with the old
+  password and hold the account key (and so the wallet key) as it was; only new account keys remove that.
 
 ## Direction for later work
 

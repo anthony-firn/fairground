@@ -3,11 +3,12 @@
  * payout details, survey keys, relay credits) is one encrypted snapshot in a vault on relays; signing in elsewhere
  * restores it. Changes are re-encrypted and republished a few seconds after they happen.
  */
-import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import {
   createVaultEvent,
   deriveCredentials,
   newRecoveryCode,
+  newVaultKey,
   normalizeUsername,
   openVault,
   parseVaultEvent,
@@ -15,7 +16,6 @@ import {
   sealVault,
   VAULT_D,
   VAULT_KIND,
-  wrapDataKey,
   type Credentials,
   type Factor,
   type VaultFile,
@@ -65,13 +65,20 @@ function restore(contents: Record<string, string>) {
   for (const [key, value] of Object.entries(contents)) if (key.startsWith(PREFIX) && key !== SESSION) localStorage.setItem(key, value);
 }
 
-async function fetchVault(creds: Credentials): Promise<VaultFile | undefined> {
+async function fetchVault(creds: Pick<Credentials, 'locator'>): Promise<VaultFile | undefined> {
   const events = await query({ kinds: [VAULT_KIND], authors: [creds.locator], '#d': [VAULT_D] }, 5000);
   const newest = events.sort((a, b) => b.created_at - a.created_at)[0];
   return newest && parseVaultEvent(newest, creds.locator);
 }
 
-async function push(s: Session) {
+/**
+ * Publishes this device's snapshot. `expected` is how the vault on relays should be opened now; if it was re-keyed
+ * elsewhere (a passkey added on another device), nothing is published, so this device can't bring back a vault the
+ * password alone opens. Signing in again picks up the new key.
+ */
+async function push(s: Session, expected: WrapRecord[] = s.wraps) {
+  const current = await fetchVault(s);
+  if (current && JSON.stringify(current.wraps) !== JSON.stringify(expected)) throw new Error('This account’s sign-in changed on another device. Sign in again to keep syncing.');
   const file = sealVault({ locator: s.locator }, hexToBytes(s.dataKey), snapshot(), s.wraps);
   await publish(createVaultEvent({ locatorKey: hexToBytes(s.locatorKey) }, file));
 }
@@ -86,19 +93,21 @@ export function scheduleSync(): void {
   timer = setTimeout(() => push(s).catch(() => undefined), 4000);
 }
 
-export async function createAccountVault(username: string, password: string, onProgress?: (f: number) => void): Promise<void> {
+/**
+ * Saves the account under a username and password. With `withPasskey`, the vault requires a passkey from its first
+ * version, so no copy the password alone opens is ever published; the recovery code that also works is returned.
+ */
+export async function createAccountVault(username: string, password: string, onProgress?: (f: number) => void, withPasskey = false): Promise<string | undefined> {
   const creds = await deriveCredentials(username, password, undefined, onProgress);
   if (await fetchVault(creds)) throw new Error('That username and password are already in use. Choose a different username.');
-  const dataKey = randomBytes(32);
-  const s: Session = {
-    username: normalizeUsername(username),
-    locator: creds.locator,
-    locatorKey: bytesToHex(creds.locatorKey),
-    dataKey: bytesToHex(dataKey),
-    wraps: wrapDataKey(creds, dataKey, [{ kind: 'password' }]),
-  };
+  const name = normalizeUsername(username);
+  const code = withPasskey ? newRecoveryCode() : undefined;
+  const factors: Factor[] = code ? [{ kind: 'passkey', ...(await createPasskey(name)) }, { kind: 'recovery', secret: recoveryCodeBytes(code) }] : [{ kind: 'password' }];
+  const { dataKey, wraps } = newVaultKey(creds, factors);
+  const s: Session = { username: name, locator: creds.locator, locatorKey: bytesToHex(creds.locatorKey), dataKey: bytesToHex(dataKey), wraps };
   await push(s);
   setSession(s);
+  return code;
 }
 
 export interface Found {
@@ -137,7 +146,8 @@ export async function unlockAccountVault(found: Found, via: 'password' | 'passke
 
 /**
  * Requires a passkey from now on, and returns a recovery code that also works in its place. The password is needed
- * again, because the factors are wrapped with it.
+ * again, because the factors are wrapped with it. The vault gets a new data key: versions published before stay
+ * openable with the password alone, but they can't open anything published from now on.
  */
 export async function requirePasskey(password: string, onProgress?: (f: number) => void): Promise<string> {
   const s = session();
@@ -146,12 +156,12 @@ export async function requirePasskey(password: string, onProgress?: (f: number) 
   if (creds.locator !== s.locator) throw new Error('That password isn’t right.');
   const passkey = await createPasskey(s.username);
   const code = newRecoveryCode();
-  const wraps = wrapDataKey(creds, hexToBytes(s.dataKey), [
+  const { dataKey, wraps } = newVaultKey(creds, [
     { kind: 'passkey', ...passkey },
     { kind: 'recovery', secret: recoveryCodeBytes(code) },
   ]);
-  const next = { ...s, wraps };
-  await push(next);
+  const next = { ...s, dataKey: bytesToHex(dataKey), wraps };
+  await push(next, s.wraps);
   setSession(next);
   return code;
 }
