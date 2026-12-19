@@ -16,7 +16,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # No install scripts. The two that would run: onnxruntime-node's postinstall, which downloads CUDA binaries
+      # (its CPU build ships in the package), and protobufjs's version notice. The tests use no ONNX runtime and the
+      # app build uses onnxruntime-web, so neither is needed.
+      - run: npm ci --ignore-scripts
       - run: rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown
       - run: cargo +1.91.1 test --manifest-path crates/fund-policy/Cargo.toml --locked
       - run: python3 tools/build-fund-policy.py
