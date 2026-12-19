@@ -460,12 +460,12 @@ export function CampaignPage({ slug }: { slug: string }) {
         <h2>Creators</h2>
         {!offers.length && <p className="small muted">No offers yet. Pick creators below.</p>}
         {offers.map((o) => {
-          const deal = pqKeyOf ? validDeal(o.event, acceptances, data.placements.map((p) => p.event), { pqKeyOf }) : {};
-          const acc = deal.acceptance;
+          // A receipt for any of the creator's valid acceptances marks the offer paid, so it can't be paid twice.
+          const deal = pqKeyOf ? validDeal(o.event, acceptances, data.placements.map((p) => p.event), { pqKeyOf }, receipts.events) : {};
           return (
-            <CreatorRow key={o.event.id} offer={o} acceptance={acc}
+            <CreatorRow key={o.event.id} offer={o} acceptance={deal.acceptance}
               placement={deal.delivery && data.placements.find((p) => p.event.id === deal.delivery!.id)} approvals={data.approvals}
-              receipt={acc && receipts.events.find((r) => markedEvent(r, 'acceptance') === acc.id)} onChanged={() => setVersion((v) => v + 1)} />
+              receipt={deal.payment} onChanged={() => setVersion((v) => v + 1)} />
           );
         })}
 

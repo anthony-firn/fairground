@@ -34,7 +34,7 @@ import {
 import { keyLookup } from '../src/pq.ts';
 import { FIXED_INDEX, parseUsd } from '../src/pricing.ts';
 import { encodeAddress, RAIL } from '../src/rails/algorand.ts';
-import { checkDeal, createAcceptance, createOffer, parseOffer, validDeal, type OfferTerms } from '../src/sponsorship.ts';
+import { checkDeal, createAcceptance, createOffer, createPaymentReceipt, parseOffer, validDeal, type OfferTerms } from '../src/sponsorship.ts';
 import { startDevRelay } from '../tools/dev-relay.ts';
 import { actor, DAY, fromRelay } from './helpers.ts';
 
@@ -191,6 +191,28 @@ test('a campaign row shows and pays only the creator the offer was made to', () 
   assert.equal(validDeal(offer, [acceptance], [hijack], opts).delivery, undefined, 'a read by someone else for the real acceptance is dropped');
   const real = placed(creator, acceptance);
   assert.deepEqual(validDeal(offer, [impostor, acceptance], [impostorRead, hijack, real], opts), { acceptance, delivery: real });
+});
+
+test('once the advertiser has paid, a second acceptance from the creator can not bring the Pay button back', () => {
+  const { offer, acceptance } = deal();
+  const placed = (acc: typeof acceptance, at: number) => fromRelay(createPlacement(creator.nostrKey, {
+    acceptance: acc, slots: ['pre'], start: T0, end: T0 + 28 * DAY, shows: [], video: false, spots: [spot], label: 'Sponsored by Acme', created_at: at,
+  }, creator.pq));
+  const read = placed(acceptance, T0 + 200);
+  const receiptBy = (who: typeof brand, acc: typeof acceptance, delivery: typeof read) => fromRelay(createPaymentReceipt(who.nostrKey, who.pq, {
+    acceptance: acc, delivery, rail: RAIL, txid: 'T'.repeat(52), amount: parseUsd('250'), period: '2026-10', created_at: T0 + 300,
+  }));
+  const paid = receiptBy(brand, acceptance, read);
+  // The creator accepts again, dated earlier and paid to another address, and places a read for it.
+  const again = fromRelay(createAcceptance(creator.nostrKey, creator.pq, parseOffer(offer)!, encodeAddress(randomBytes(32)), T0 + 50));
+  const reread = placed(again, T0 + 400);
+  const opts = { pqKeyOf };
+  assert.equal(validDeal(offer, [acceptance, again], [read, reread], opts).acceptance?.id, again.id, 'unpaid, the earliest acceptance is shown');
+  assert.deepEqual(validDeal(offer, [acceptance, again], [read, reread], opts, [paid]), { acceptance, delivery: read, payment: paid }, 'paid, the paid one stays');
+  assert.equal(validDeal(offer, [acceptance, again], [read, reread], opts, [receiptBy(stranger, again, reread)]).payment, undefined, "only the advertiser's receipt counts");
+  const row = readFileSync(new URL('../app/src/screens/Campaigns.tsx', import.meta.url), 'utf8');
+  assert.match(row, /validDeal\(o\.event, acceptances, data\.placements\.map\(\(p\) => p\.event\), \{ pqKeyOf \}, receipts\.events\)/);
+  assert.match(row, /receipt=\{deal\.payment\}/);
 });
 
 const media = { creator: creator.pubkey, kind: 'audio' as const, show: showAddr, duration: 10, marks: [{ at: 5, byteOffset: MID }] };

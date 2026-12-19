@@ -288,18 +288,31 @@ export function checkDeal(deal: Deal, { pqKeyOf, rails = RAILS }: DealOptions): 
 
 /**
  * The deal behind one of the caller's offers, picked from events anyone can publish: only an acceptance and a delivery
- * that `checkDeal` passes, so they come from the creator the offer was made to. A delivered deal wins, then the earliest
- * acceptance. Anything else is left out, so it is never shown or paid.
+ * that `checkDeal` passes, so they come from the creator the offer was made to. An acceptance the advertiser already
+ * paid (a receipt of theirs among `receipts`) wins, so a second acceptance from the same creator, dated earlier or with
+ * another address, can't bring back the Pay button. Then a delivered deal wins, then the earliest acceptance. Anything
+ * else is left out, so it is never shown or paid.
  */
-export function validDeal(offer: Event, acceptances: Event[], deliveries: Event[], opts: DealOptions): { acceptance?: Event; delivery?: Event } {
+export function validDeal(
+  offer: Event,
+  acceptances: Event[],
+  deliveries: Event[],
+  opts: DealOptions,
+  receipts: Event[] = [],
+): { acceptance?: Event; delivery?: Event; payment?: Event } {
   const passes = (d: Deal, stage: Stage) => {
     const c = checkDeal(d, opts);
     return c.stage === stage && !c.problems.length;
   };
+  const valid = acceptances.filter((a) => markedEvent(a, 'offer') === offer.id)
+    .sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1))
+    .filter((acceptance) => passes({ offer, acceptance }, 'accepted'));
+  for (const acceptance of valid) {
+    const payment = receipts.find((r) => r.kind === KIND.payment && markedEvent(r, 'acceptance') === acceptance.id && signedBy(r, offer.pubkey, opts.pqKeyOf));
+    if (payment) return { acceptance, delivery: deliveries.find((d) => d.id === markedEvent(payment, 'delivery')), payment };
+  }
   let best: { acceptance?: Event; delivery?: Event } = {};
-  const sorted = acceptances.filter((a) => markedEvent(a, 'offer') === offer.id).sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1));
-  for (const acceptance of sorted) {
-    if (!passes({ offer, acceptance }, 'accepted')) continue;
+  for (const acceptance of valid) {
     const delivery = deliveries
       .filter((d) => markedEvent(d, 'sponsorship') === acceptance.id && passes({ offer, acceptance, delivery: d }, 'delivered'))
       .sort((a, b) => b.created_at - a.created_at)[0];
