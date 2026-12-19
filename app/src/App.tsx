@@ -8,7 +8,7 @@ import { AppContext, type AppState } from './context.ts';
 import { loadOrCreateAccount } from './lib/account.ts';
 import { announce } from './lib/data.ts';
 import { load, onChange } from './lib/storage.ts';
-import { scheduleSync } from './lib/vaultSync.ts';
+import { onSyncProblem, scheduleSync } from './lib/vaultSync.ts';
 import { startInbox } from './lib/dm.ts';
 import { Compose } from './screens/Compose.tsx';
 import { CredentialsScreen } from './screens/Credentials.tsx';
@@ -86,6 +86,11 @@ export function App() {
     setMessage(m);
     setTimeout(() => setMessage((current) => (current === m ? '' : current)), 3500);
   }, []);
+
+  // A backup that stops (the account was re-keyed on another device, say) is said, not swallowed; Account shows it too.
+  useEffect(() => onSyncProblem((problem) => {
+    if (problem) toast(`Not backing up: ${problem}`);
+  }), [toast]);
 
   const state = useMemo<AppState>(() => ({
     account,

@@ -18,7 +18,7 @@ import { pool, publish, query, relayHealth, relays, setRelays } from '../lib/net
 import { isBrowserLanguage, languageName, readerLangs, resetLearnedLanguages, setExtraLanguage } from '../lib/language.ts';
 import { passkeysSupported } from '../lib/passkey.ts';
 import { load, save } from '../lib/storage.ts';
-import { createAccountVault, requirePasskey, session, signOutEverywhereLocal } from '../lib/vaultSync.ts';
+import { createAccountVault, onSyncProblem, requirePasskey, session, signOutEverywhereLocal } from '../lib/vaultSync.ts';
 import { SupportSheet, useEditProfile, type Supporting } from './Profile.tsx';
 
 export function You() {
@@ -264,6 +264,7 @@ export function AccountScreen() {
   const [withPasskey, setWithPasskey] = useState(false);
   const weak = password ? passwordProblem(password) : undefined;
   const passkeyOn = current?.wraps.some((w) => w.kind === 'passkey');
+  useEffect(() => onSyncProblem(() => setCurrent(session())), []);
 
   async function create() {
     try {
@@ -299,6 +300,7 @@ export function AccountScreen() {
           <div className="card stack">
             <p style={{ margin: 0 }}>Signed in as <strong>{current.username}</strong>. Your settings, AI, subscriptions and creator tools follow you to any device.</p>
             <p className="small muted" style={{ margin: 0 }}>Your account is stored encrypted on relays. Nobody, including Fairground, can read it or find it without your username and password.</p>
+            {current.problem && <p className="small bad" role="alert" style={{ margin: 0 }}>Changes on this device aren't being backed up: {current.problem}</p>}
             {passkeyOn ? <p className="small good">Passkey required to sign in.</p> : passkeysSupported() && (
               <div className="stack">
                 <strong>Require a passkey too</strong>

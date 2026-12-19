@@ -1,7 +1,8 @@
 /**
  * Username-and-password sign-in. Everything this device keeps (account keys, settings, AI interests, subscriptions,
  * payout details, survey keys, relay credits) is one encrypted snapshot in a vault on relays; signing in elsewhere
- * restores it. Changes are re-encrypted and republished a few seconds after they happen.
+ * restores it. Changes are re-encrypted and republished a few seconds after they happen, one write at a time; when that
+ * stops working the app says so (`onSyncProblem`).
  */
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import {
@@ -33,6 +34,8 @@ interface Session {
   locatorKey: string;
   dataKey: string;
   wraps: WrapRecord[];
+  /** Why the last backup from this device failed, until one succeeds. */
+  problem?: string;
 }
 
 export function session(): Session | null {
@@ -71,26 +74,72 @@ async function fetchVault(creds: Pick<Credentials, 'locator'>): Promise<VaultFil
   return newest && parseVaultEvent(newest, creds.locator);
 }
 
+const sameWraps = (a: WrapRecord[], b: WrapRecord[]) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Throws if the vault on relays was re-keyed elsewhere (a passkey added on another device) since `s` was opened. */
+async function checkCurrent(s: Session, expected: WrapRecord[] = s.wraps): Promise<void> {
+  const current = await fetchVault(s);
+  if (current && !sameWraps(current.wraps, expected)) throw new Error('This account’s sign-in changed on another device. Sign in again to keep syncing.');
+}
+
 /**
  * Publishes this device's snapshot. `expected` is how the vault on relays should be opened now; if it was re-keyed
- * elsewhere (a passkey added on another device), nothing is published, so this device can't bring back a vault the
- * password alone opens. Signing in again picks up the new key.
+ * elsewhere, nothing is published, so this device can't bring back a vault the password alone opens. Signing in again
+ * picks up the new key.
  */
 async function push(s: Session, expected: WrapRecord[] = s.wraps) {
-  const current = await fetchVault(s);
-  if (current && JSON.stringify(current.wraps) !== JSON.stringify(expected)) throw new Error('This account’s sign-in changed on another device. Sign in again to keep syncing.');
+  await checkCurrent(s, expected);
   const file = sealVault({ locator: s.locator }, hexToBytes(s.dataKey), snapshot(), s.wraps);
   await publish(createVaultEvent({ locatorKey: hexToBytes(s.locatorKey) }, file));
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+let queue: Promise<unknown> = Promise.resolve();
+const listeners = new Set<(problem: string | undefined) => void>();
+
+/** Runs vault writes one at a time, so an older snapshot or key can't land after a newer one. */
+function serial<T>(job: () => Promise<T>): Promise<T> {
+  const run = queue.then(job);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+/** Why this device stopped backing up to the vault, or undefined while backups work. */
+export const syncProblem = (): string | undefined => session()?.problem;
+
+/** Calls `listener` whenever `syncProblem` changes; returns a function that stops it. */
+export function onSyncProblem(listener: (problem: string | undefined) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function setProblem(s: Session, problem: string | undefined) {
+  const current = session();
+  if (!current || current.locator !== s.locator || current.dataKey !== s.dataKey || current.problem === problem) return;
+  setSession({ ...current, problem });
+  listeners.forEach((l) => l(problem));
+}
+
+/** Backs up the session as it is when the job runs, not as it was when the change was made. */
+async function sync(): Promise<void> {
+  const s = session();
+  if (!s) return;
+  try {
+    await push(s);
+    setProblem(s, undefined);
+  } catch (e) {
+    setProblem(s, (e as Error).message);
+  }
+}
 
 /** Queues a vault update; called after any local change. */
 export function scheduleSync(): void {
-  const s = session();
-  if (!s) return;
+  if (!session()) return;
   clearTimeout(timer);
-  timer = setTimeout(() => push(s).catch(() => undefined), 4000);
+  timer = setTimeout(() => {
+    timer = undefined;
+    void serial(sync);
+  }, 4000);
 }
 
 /**
@@ -154,16 +203,32 @@ export async function requirePasskey(password: string, onProgress?: (f: number) 
   if (!s) throw new Error('Set a username and password first.');
   const creds = await deriveCredentials(s.username, password, undefined, onProgress);
   if (creds.locator !== s.locator) throw new Error('That password isn’t right.');
-  const passkey = await createPasskey(s.username);
-  const code = newRecoveryCode();
-  const { dataKey, wraps } = newVaultKey(creds, [
-    { kind: 'passkey', ...passkey },
-    { kind: 'recovery', secret: recoveryCodeBytes(code) },
-  ]);
-  const next = { ...s, dataKey: bytesToHex(dataKey), wraps };
-  await push(next, s.wraps);
-  setSession(next);
-  return code;
+  // The snapshot goes out below with the new key; a backup still waiting would only repeat it.
+  const pending = timer !== undefined;
+  clearTimeout(timer);
+  timer = undefined;
+  try {
+    return await serial(async () => {
+      const before = session();
+      if (!before || before.locator !== s.locator) throw new Error('Set a username and password first.');
+      // Before asking for a passkey, so none is made for an account this device can no longer update.
+      await checkCurrent(before);
+      const passkey = await createPasskey(before.username);
+      const code = newRecoveryCode();
+      const { dataKey, wraps } = newVaultKey(creds, [
+        { kind: 'passkey', ...passkey },
+        { kind: 'recovery', secret: recoveryCodeBytes(code) },
+      ]);
+      const next: Session = { ...before, dataKey: bytesToHex(dataKey), wraps, problem: undefined };
+      await push(next, before.wraps);
+      setSession(next);
+      if (before.problem) listeners.forEach((l) => l(undefined));
+      return code;
+    });
+  } catch (e) {
+    if (pending) scheduleSync();
+    throw e;
+  }
 }
 
 export function signOutEverywhereLocal(): void {
