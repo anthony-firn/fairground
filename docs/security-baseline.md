@@ -122,6 +122,8 @@ A code-reading audit found the problems below; each fix has a test that shows th
 - A `?relay=` link moves a release build only to relays on the same machine (`linkedRelays` in
   `src/relayhealth.ts`); before, a link could move all reads, posts, vault sync and sign-in lookups to any relay.
   Development builds still take any relay, and the Relays screen is unchanged.
+- Android: `allowBackup="false"` and data extraction rules that exclude all app data from cloud backup and
+  device-to-device transfer, so the WebView storage holding the account and wallet keys is not copied off the phone.
 
 ## Direction for later work
 
