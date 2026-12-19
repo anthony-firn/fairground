@@ -91,8 +91,8 @@ A code-reading audit found the problems below; each fix has a test that shows th
 - The podcast gateway is no longer an open proxy (`src/gateway.ts`). Stitched downloads fetch only from public HTTPS
   hosts on the default port (loopback, private, link-local, carrier-grade NAT, multicast, single-label and local
   names refused), check every redirect hop (three at most), accept only audio or `application/octet-stream`
-  responses, stitch at most 500 MB of episode and twelve reads of up to 10 MB, and refuse negative or endless byte
-  ranges. Each creator key has a daily stitched-byte budget per gateway instance (10 GB by default,
+  responses, stitch at most 500 MB of episode and twelve reads of up to 10 MB, refuse negative or endless byte
+  ranges, and read at most 10 MB into a file to throw away when its host ignores Range (`discardBytes`). Each creator key has a daily stitched-byte budget per gateway instance (10 GB by default,
   `dailyStitchBytes`), shared by all its shows and charged for the bytes actually streamed; past it, downloads
   redirect to the creator's file. A read plays only when its whole deal passes `checkDeal`, so a
   creator can no longer label reads with an offer the advertiser didn't sign. Not covered: a public name that

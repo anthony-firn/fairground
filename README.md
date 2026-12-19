@@ -227,14 +227,14 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
   the provider shows final fees and handles identity checks. A configured route is not proof of production approval.
 - **The iOS app** will need publishing from an Apple developer account enrolled as an organization, which Apple
   requires of apps with wallets.
-- **The public gateway has costs.** Feeds are small and cached, and plain downloads redirect to the creator's file, but
-  stitched downloads stream through the gateway, which uses its bandwidth. Each creator key, across all its shows, may
-  stream 10 GB a day through one gateway instance (configurable), counting the bytes actually streamed; past that,
-  downloads go straight to the creator's file without reads. The
-  gateway fetches only audio from public HTTPS hosts (up to 500 MB per episode, 10 MB per read, three redirects); it
-  can't check where a public name resolves, so a self-hosted gateway should also block private addresses in its
-  firewall. It runs on Netlify only, so during a failover to the backup host feeds are unavailable. Relay operators
-  can run gateways too.
+- **The public gateway has costs.** Feeds are small and cached, and plain downloads redirect to the creator's file,
+  but stitched downloads stream through the gateway, which uses its bandwidth. Each creator key, across all its shows,
+  may stream 10 GB a day through one gateway instance (configurable), counting the bytes actually streamed; past that,
+  downloads go straight to the creator's file without reads. The gateway fetches only audio from public HTTPS hosts
+  (up to 500 MB per episode, 10 MB per read, three redirects, and no more than 10 MB thrown away from a host that
+  ignores Range); it can't check where a public name resolves, so a self-hosted gateway should also block private
+  addresses in its firewall. It runs on Netlify only, so during a failover to the backup host feeds are unavailable.
+  Relay operators can run gateways too.
 - **Stitching needs MP3.** M4A episodes play reads in the app but not in other apps' downloads, and a read is spliced
   in only when its sample rate and channels match the episode's (the app converts recordings to match). Video reads
   play in the app only; video podcast apps get the video without them.

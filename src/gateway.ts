@@ -122,6 +122,11 @@ export const STITCH_LIMITS = {
   readBytes: 10_000_000,
   /** Reads spliced into one download, across all breaks. */
   reads: 12,
+  /**
+   * A host that ignores Range sends a file from its first byte. At most this much is read and thrown away to reach the
+   * part needed; a read that starts further in is skipped, and an episode part that does fails the download.
+   */
+  discardBytes: 10_000_000,
   redirects: 3,
   /** Stitched bytes one creator key may stream through one gateway instance per day, unless `dailyStitchBytes` says otherwise. */
   dailyBytesPerCreator: 10_000_000_000,
@@ -183,7 +188,8 @@ export function stitchPlan(episode: Episode, breaks: AdBreak[]): Segment[] | und
   if (!m || !publicHttpsUrl(url) || m.audioEnd > STITCH_LIMITS.episodeBytes || (episode.audio.size && m.audioEnd > episode.audio.size)) return undefined;
   const segments: Segment[] = [];
   let inserted = 0;
-  const fits = (s: NonNullable<Spot['mp3']>) => s.audioStart >= 0 && s.audioEnd - s.audioStart <= STITCH_LIMITS.readBytes;
+  const fits = (s: NonNullable<Spot['mp3']>) =>
+    s.audioStart >= 0 && s.audioStart <= STITCH_LIMITS.discardBytes && s.audioEnd - s.audioStart <= STITCH_LIMITS.readBytes;
   const reads = (b: AdBreak) => b.ads.map((a) => a.spot.mp3 && canJoin(a.spot.mp3, m) && fits(a.spot.mp3) && publicHttpsUrl(a.spot.url)
     ? { url: a.spot.url, start: a.spot.mp3.audioStart, end: a.spot.mp3.audioEnd } : undefined)
     .filter((s): s is Segment => !!s)
@@ -252,8 +258,12 @@ export function streamSegments(segments: Segment[], first: number, last: number,
             await res.body?.cancel().catch(() => undefined);
             return controller.error(new Error(`upstream sent ${type || 'no content type'}, not audio`));
           }
-          // A server that ignores Range sends the whole file; skip to the part needed.
+          // A server that ignores Range sends the whole file; skip to the part needed, if it isn't too far in.
           skip = res.status === 200 ? p.start : 0;
+          if (skip > STITCH_LIMITS.discardBytes) {
+            await res.body?.cancel().catch(() => undefined);
+            return controller.error(new Error('upstream ignores Range, and the part needed starts too far into the file'));
+          }
           remaining = p.end - p.start;
           reader = res.body!.getReader();
         }

@@ -322,6 +322,27 @@ test('stitched downloads fetch only public HTTPS audio, within size limits', asy
   assert.equal((await read('https://files.test/moved')).byteLength, 10);
 });
 
+test('a host that ignores Range is not read far into a file just to throw the bytes away', async () => {
+  let pulled = 0;
+  const endless: typeof fetch = async () => new Response(new ReadableStream({
+    pull(c) {
+      pulled += 65_536;
+      c.enqueue(new Uint8Array(65_536));
+    },
+  }), { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
+  const part = (start: number) => new Response(streamSegments([{ url: 'https://files.test/big.mp3', start, end: start + 10 }], 0, 9, endless)).arrayBuffer();
+  assert.equal((await part(100_000)).byteLength, 10, 'a little way in is fine');
+  pulled = 0;
+  await assert.rejects(part(STITCH_LIMITS.discardBytes + 1), /ignores Range/);
+  assert.ok(pulled < 1_000_000, `read ${pulled} bytes to throw away`);
+  // A read laid out to start that far into its file isn't planned at all.
+  const { acceptance } = deal();
+  const ctx = { now: T0 + DAY, acceptances: [acceptance], approvals: [], pqKeyOf };
+  const far = { ...spot.mp3!, audioStart: STITCH_LIMITS.discardBytes + 1, audioEnd: STITCH_LIMITS.discardBytes + 1 + (spot.mp3!.audioEnd - spot.mp3!.audioStart) };
+  const placement = parsePlacement(placementFor(acceptance, { spots: [{ ...spot, mp3: far }] }))!;
+  assert.equal(stitchPlan(parseEpisode(episodeEvent)!, breaksFor(media, [placement], ctx)), undefined);
+});
+
 test('the gateway answers health checks from a short cache', async () => {
   let sockets = 0;
   // A relay that is never reachable: each connection closes at once.
