@@ -8,7 +8,7 @@ import { authHeader, verifyAuthHeader } from '../src/httpauth.ts';
 import { createAlgorandUsdcRail, USDC_ASSET_ID } from '../src/rails/algorand.ts';
 import { createRamp, sellOrderProblem } from '../src/ramp.ts';
 import { minReceive, prepareSwap, quoteSwap, ROUTER_APP, signSwap, swapProblem } from '../src/swap.ts';
-import { confirmed, convertibleAlgo, feesLeft, needsFeeTopUp, RESERVE_MICROALGOS, sign, submit, suggestedParams, usdcPayment, walletKeys, walletState } from '../src/wallet.ts';
+import { confirmed, convertibleAlgo, feesLeft, MAX_FEE, needsFeeTopUp, RESERVE_MICROALGOS, sign, submit, suggestedParams, usdcPayment, walletKeys, walletState } from '../src/wallet.ts';
 import { startDevRelay } from '../tools/dev-relay.ts';
 import { ALGOD, createFakeChain, createFakeRouter, INDEXER } from './fakechain.ts';
 import { actor } from './helpers.ts';
@@ -111,6 +111,19 @@ test('paying from the wallet sends USDC with the memo, and the existing payment 
   assert.equal(transfer.amount, 2_000_000n);
   assert.equal(transfer.receiver, payee.address);
   assert.equal((await walletState(payer.address, ALGOD, chain.fetch)).usdc, 3_000_000n);
+});
+
+test('the wallet refuses network parameters with a huge fee or from another network', async () => {
+  const chain = createFakeChain();
+  const lying = (change: Record<string, unknown>): typeof fetch => async (input, init) => {
+    const res = await chain.fetch(input, init);
+    return String(input).endsWith('/v2/transactions/params') ? Response.json({ ...(await res.json()), ...change }) : res;
+  };
+  assert.equal((await suggestedParams(ALGOD, chain.fetch)).fee, 1000n);
+  assert.equal((await suggestedParams(ALGOD, lying({ 'min-fee': Number(MAX_FEE) }))).fee, MAX_FEE);
+  await assert.rejects(suggestedParams(ALGOD, lying({ 'min-fee': 5_000_000 })), /fee/, 'a node can’t make a payment burn 5 ALGO in fees');
+  await assert.rejects(suggestedParams(ALGOD, lying({ 'genesis-id': 'testnet-v1.0' })), /mainnet/);
+  await assert.rejects(suggestedParams(ALGOD, lying({ 'genesis-hash': 'SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=' })), /mainnet/);
 });
 
 test('signed HTTP requests (NIP-98) name the URL, method and body, and expire', () => {

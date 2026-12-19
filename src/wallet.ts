@@ -11,7 +11,7 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { base64 } from '@scure/base';
 import { assetTxn, encodeAddressKey, signTxn, type Txn, type TxnParams } from './algotx.ts';
-import { USDC_ASSET_ID } from './rails/algorand.ts';
+import { MAINNET_GENESIS_HASH, USDC_ASSET_ID } from './rails/algorand.ts';
 import type { PaymentRequest } from './rails/rail.ts';
 import { DEFAULT_ALGOD, walletSeed } from './walletkey.ts';
 
@@ -37,11 +37,19 @@ async function json(res: Response, what: string): Promise<Record<string, unknown
   return res.json() as Promise<Record<string, unknown>>;
 }
 
-/** Current network parameters, with the minimum fee as the flat fee. */
+/**
+ * The most this wallet pays in network fees for one transaction: 10x Algorand's minimum fee of 0.001 ALGO, which has
+ * not changed since launch. A node asking for more is refused rather than trusted.
+ */
+export const MAX_FEE = 10_000n;
+
+/** Current network parameters, with the minimum fee as the flat fee. Only Algorand mainnet and a bounded fee pass. */
 export async function suggestedParams(algod = DEFAULT_ALGOD, fetchImpl: Fetch = defaultFetch): Promise<TxnParams & { minFee: bigint }> {
   const p = await json(await fetchImpl(`${algod}/v2/transactions/params`), 'reading network parameters');
   const minFee = BigInt(Number(p['min-fee'] ?? 1000));
   const round = BigInt(Number(p['last-round']));
+  if (p['genesis-id'] !== 'mainnet-v1.0' || p['genesis-hash'] !== MAINNET_GENESIS_HASH) throw new Error('The Algorand node isn’t on mainnet.');
+  if (minFee > MAX_FEE) throw new Error(`The Algorand node asked for a fee of ${minFee} microALGO; the wallet pays at most ${MAX_FEE}.`);
   return { fee: minFee, minFee, firstValid: round, lastValid: round + 1000n, genesisID: String(p['genesis-id']), genesisHash: base64.decode(String(p['genesis-hash'])) };
 }
 

@@ -80,6 +80,9 @@ A code-reading audit found the problems below; each fix has a test that shows th
   `src/commerce.ts`), and its order number belongs to no other order. Each transfer is counted once. Before, a buyer
   could pay a second wallet of their own, price a $500 item at one micro-dollar, or reuse a paid order's number, and
   the seller saw "Paid, confirmed on the chain".
+- Network parameters from the Algorand node are refused unless they name mainnet (genesis id and hash) and ask for at
+  most 10,000 microALGO per transaction (`MAX_FEE` in `src/wallet.ts`, 10x the minimum fee). Before, a node could
+  make every payment, opt-in and pass-through transaction burn the ALGO balance as fees.
 
 ## Direction for later work
 
