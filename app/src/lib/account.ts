@@ -6,7 +6,9 @@ import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
 import { nsecEncode } from 'nostr-tools/nip19';
 import {parseAccountBackup} from '@core/accountBackup.ts';
 import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
+import { leafIdentity, type Device, type LeafDevice } from '@core/leaf.ts';
 import { createPqBinding, generatePqKeys, type PqKeys } from '@core/pq.ts';
+import { walletState } from '@core/walletkey.ts';
 import { load, markUsed, save } from './storage.ts';
 
 export interface Account {
@@ -69,14 +71,36 @@ export function restoreAccount(code: string): Account {
   return build(stored);
 }
 
-/** The account this device holds, for the `/leaf/` page to compare; undefined when it holds none. */
-export function storedAccount(): { nostrKey: Uint8Array; pqSeed: string } | undefined {
+/** This device as the `/leaf/` page sees it, read from storage each time. */
+function readDevice(): Device {
+  // `session` is where vaultSync.ts keeps a username sign-in.
+  const vault = load<unknown>('session', null) !== null;
   const stored = load<Stored | null>('account', null);
-  return stored ? { nostrKey: hexToBytes(stored.nostrKey), pqSeed: stored.pqSeed } : undefined;
+  if (!stored) return { account: 'none', used: false, vault };
+  try {
+    if (!/^[0-9a-f]{64}$/.test(stored.pqSeed)) throw new Error('bad seed');
+    const nostrKey = hexToBytes(stored.nostrKey);
+    try {
+      const account = { ...leafIdentity(nostrKey), pqSeed: stored.pqSeed };
+      return { account, used: isUsed(account.pubkey), vault };
+    } finally {
+      nostrKey.fill(0);
+    }
+  } catch {
+    return { account: 'unreadable', used: true, vault };
+  }
+}
+
+const readBalance = (address: string) =>
+  walletState(address, undefined, (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }));
+
+/** This device's side of the `/leaf/` page (`startLeafReceiver`, src/leaf.ts). */
+export function leafDevice(balance = readBalance): LeafDevice {
+  return { read: readDevice, store: storeLeafAccount, markUsed, balance };
 }
 
 /** Stores keys handed over by the Evolve account page, as `restoreAccount` does. True when they read back intact. */
-export function storeLeafAccount(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean {
+function storeLeafAccount(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean {
   const stored = create(nostrKey, pqSeed);
   save('account', stored);
   markUsed();

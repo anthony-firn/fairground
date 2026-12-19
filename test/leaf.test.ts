@@ -11,9 +11,12 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { npubEncode, nsecEncode } from 'nostr-tools/nip19';
 import { getPublicKey } from 'nostr-tools/pure';
-import { ACCOUNT_ORIGIN, accountOrigin, checkLeafMessage, conflict, leafIdentity, type LocalAccount } from '../src/leaf.ts';
+import {
+  ACCOUNT_ORIGIN, accountOrigin, checkLeafMessage, conflict, leafIdentity, mayProceed, startLeafReceiver,
+  type Device, type DeviceAccount, type LeafDevice, type LeafView,
+} from '../src/leaf.ts';
 import { generatePqKeys } from '../src/pq.ts';
-import { walletAddress, walletSeed } from '../src/walletkey.ts';
+import { walletAddress, walletSeed, type WalletState } from '../src/walletkey.ts';
 
 // Frozen values from the Evolve account spec, section 8 (a copy of its py.json).
 const V: Record<string, string | number> = JSON.parse(readFileSync(new URL('./vectors/evolve-account-v1.json', import.meta.url), 'utf8'));
@@ -171,32 +174,59 @@ test('keys for another account than the one expected are refused, and the page i
 });
 
 const incoming = { pubkey: C3, pqSeed: hexToBytes(C4) };
-const otherAccount = { pubkey: getPublicKey(hexToBytes(vec('C1 nostr R1 gen0'))), pqSeed: '11'.repeat(32) };
-const local = (patch: Partial<LocalAccount>): LocalAccount => ({ used: false, vault: false, ...patch });
+const identity = (name: string, pqSeed: string): DeviceAccount => ({ ...leafIdentity(hexToBytes(vec(name))), pqSeed });
+/** The account the messages carry, another one, and a third. */
+const mine = identity('C1 nostr R0 gen0', C4);
+const other = identity('C1 nostr R1 gen0', '11'.repeat(32));
+const third = identity('C1 nostr R1 gen1', '33'.repeat(32));
+const device = (patch: Partial<Device>): Device => ({ account: 'none', used: false, vault: false, ...patch });
+const wallet = (algo: bigint): WalletState => ({ address: '', algo, minimum: 100_000n, usdc: 0n, active: algo > 0n });
 
 test('conflict rule: no account is stored, the same account is left alone', () => {
-  assert.equal(conflict(local({}), incoming), 'store');
-  assert.equal(conflict(local({ used: true }), incoming), 'store');
+  assert.equal(conflict(device({}), undefined, incoming), 'store');
+  assert.equal(conflict(device({ used: true }), undefined, incoming), 'store');
   for (const used of [false, true]) for (const vault of [false, true]) {
-    assert.equal(conflict(local({ account: { pubkey: C3, pqSeed: C4 }, used, vault }), incoming), 'same');
+    assert.equal(conflict(device({ account: mine, used, vault }), undefined, incoming), 'same');
   }
 });
 
 test('conflict rule: an unused account is replaced only once its wallet is seen empty', () => {
-  assert.equal(conflict(local({ account: otherAccount, wallet: { algo: 0n } }), incoming), 'replace');
-  assert.equal(conflict(local({ account: otherAccount }), incoming), 'keep', 'wallet not read yet, or no node answered');
-  assert.equal(conflict(local({ account: otherAccount, wallet: { algo: 100_000n } }), incoming), 'keep', 'a funded wallet');
+  assert.equal(conflict(device({ account: other }), wallet(0n), incoming), 'replace');
+  assert.equal(conflict(device({ account: other }), 'unavailable', incoming), 'keep', 'no node answered');
+  assert.equal(conflict(device({ account: other }), wallet(100_000n), incoming), 'keep', 'a funded wallet');
+  assert.equal(conflict(device({ account: other }), undefined, incoming), 'keep', 'not read yet');
 });
 
 test('conflict rule: a used account is kept by default', () => {
-  assert.equal(conflict(local({ account: otherAccount, used: true, wallet: { algo: 0n } }), incoming), 'keep');
-  assert.equal(conflict(local({ account: otherAccount, used: true }), incoming), 'keep');
+  assert.equal(conflict(device({ account: other, used: true }), wallet(0n), incoming), 'keep');
+  assert.equal(conflict(device({ account: other, used: true }), undefined, incoming), 'keep');
 });
 
-test('conflict rule: a username sign-in or a different post-quantum key is never replaced here', () => {
-  assert.equal(conflict(local({ account: otherAccount, vault: true, wallet: { algo: 0n } }), incoming), 'vault');
-  assert.equal(conflict(local({ vault: true }), incoming), 'vault');
-  assert.equal(conflict(local({ account: { pubkey: C3, pqSeed: '22'.repeat(32) }, wallet: { algo: 0n } }), incoming), 'pq');
+test('conflict rule: a username sign-in, another post-quantum key or unreadable data is never replaced here', () => {
+  assert.equal(conflict(device({ account: other, vault: true }), wallet(0n), incoming), 'vault');
+  assert.equal(conflict(device({ vault: true }), undefined, incoming), 'vault');
+  assert.equal(conflict(device({ account: { ...mine, pqSeed: '22'.repeat(32) } }), wallet(0n), incoming), 'pq');
+  assert.equal(conflict(device({ account: 'unreadable', used: true }), wallet(0n), incoming), 'unreadable');
+});
+
+test('re-check: a click goes ahead only when the device is exactly what was shown and the rule still gives its answer', () => {
+  const shown = device({ account: other });
+  assert.equal(mayProceed('replace', shown, device({ account: other }), wallet(0n), incoming), true);
+  assert.equal(mayProceed('replace', shown, device({ account: third }), wallet(0n), incoming), false, 'another account');
+  assert.equal(mayProceed('replace', shown, device({ account: { ...other, pqSeed: '44'.repeat(32) } }), wallet(0n), incoming), false, 'another seed');
+  assert.equal(mayProceed('replace', shown, device({ account: other, used: true }), wallet(0n), incoming), false, 'used since');
+  assert.equal(mayProceed('replace', shown, device({ account: other, vault: true }), wallet(0n), incoming), false, 'signed in since');
+  assert.equal(mayProceed('replace', shown, device({}), wallet(0n), incoming), false, 'erased since');
+  assert.equal(mayProceed('replace', shown, shown, wallet(1n), incoming), false, 'a funded wallet');
+  assert.equal(mayProceed('erase', shown, shown, wallet(0n), incoming), false, 'erasing is for a kept account');
+  const used = device({ account: other, used: true });
+  assert.equal(mayProceed('erase', used, used, wallet(0n), incoming), true);
+  assert.equal(mayProceed('replace', used, used, wallet(0n), incoming), false, 'a used account needs the second confirmation');
+  assert.equal(mayProceed('store', device({}), device({}), undefined, incoming), true);
+  assert.equal(mayProceed('store', device({}), device({ account: other }), undefined, incoming), false, 'an account appeared');
+  assert.equal(mayProceed('store', device({}), device({ account: 'unreadable', used: true }), undefined, incoming), false);
+  assert.equal(mayProceed('same', device({ account: mine }), device({ account: mine }), undefined, incoming), true);
+  assert.equal(mayProceed('same', device({ account: mine }), device({ account: { ...mine, pqSeed: '44'.repeat(32) } }), undefined, incoming), false);
 });
 
 // The app's account module, against a localStorage in memory; its `@core/` imports point at src/.
@@ -219,13 +249,16 @@ interface AccountModule {
   isUsed(pubkey: string): boolean;
   backupCode(account: { nostrKey: Uint8Array }): string;
   restoreAccount(code: string): { pubkey: string };
-  storedAccount(): { nostrKey: Uint8Array; pqSeed: string } | undefined;
-  storeLeafAccount(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean;
+  leafDevice(balance?: (address: string) => Promise<WalletState>): LeafDevice;
 }
 // Imported by URL so the root typecheck doesn't follow the app's path aliases.
 const app: AccountModule = await import(new URL('../app/src/lib/account.ts', import.meta.url).href);
 const storage: { markUsed(): void } = await import(new URL('../app/src/lib/storage.ts', import.meta.url).href);
 const used = () => store.get('fairground.used');
+const code = (account: DeviceAccount, name: string) => `fairground:${nsecEncode(hexToBytes(vec(name)))}:${account.pqSeed}`;
+/** Another tab of the app restores `other` (or `third`): a used account. */
+const restoreOther = () => app.restoreAccount(code(other, 'C1 nostr R1 gen0'));
+const restoreThird = () => app.restoreAccount(code(third, 'C1 nostr R1 gen1'));
 
 test('a silently created account is unused until it shows its backup code', () => {
   store.clear();
@@ -270,11 +303,292 @@ test('an account restored or handed over counts as used', () => {
 
   store.clear();
   app.loadOrCreateAccount();
-  assert.equal(app.storeLeafAccount(hexToBytes(C1), hexToBytes(C4)), true);
+  const here = app.leafDevice();
+  assert.equal(here.store(hexToBytes(C1), hexToBytes(C4)), true);
   assert.equal(used(), '"1"');
-  const stored = app.storedAccount()!;
-  assert.equal(getPublicKey(stored.nostrKey), C3);
-  assert.equal(stored.pqSeed, C4);
+  assert.deepEqual(here.read(), { account: mine, used: true, vault: false });
+});
+
+// The /leaf/ page's flow (`startLeafReceiver`) in a fake window, over the app's real storage code and a fake wallet node.
+type Listener = (event: { origin?: string; source?: unknown; data?: unknown }) => void;
+type Offer = Extract<LeafView, { at: 'offer' }>;
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function leafPage({ opener = true }: { opener?: boolean } = {}) {
+  const posted: { message: Record<string, unknown>; origin: string }[] = [];
+  const parent = opener ? { postMessage: (message: unknown, origin: string) => void posted.push({ message: message as Record<string, unknown>, origin }) } : null;
+  const listeners = { message: new Set<Listener>(), storage: new Set<Listener>() };
+  const wallets = new Map<string, { resolve(state: WalletState): void; reject(error: Error): void }>();
+  const balance = (address: string) => new Promise<WalletState>((resolve, reject) => void wallets.set(address, { resolve, reject }));
+  const page = { closed: 0, navigated: 0 };
+  const receiver = startLeafReceiver({
+    opener: parent,
+    listen(type, listener) {
+      listeners[type].add(listener);
+      return () => void listeners[type].delete(listener);
+    },
+    close: () => void page.closed++,
+    navigate: () => void page.navigated++,
+  }, app.leafDevice(balance));
+  return {
+    receiver, posted, page, parent,
+    act: receiver.act,
+    view: () => receiver.view(),
+    listening: () => listeners.message.size + listeners.storage.size,
+    /** A message event, from the opener unless another source (even undefined) is given. */
+    send(data: unknown, origin = ACCOUNT_ORIGIN, ...from: unknown[]) {
+      const source = from.length ? from[0] : parent;
+      listeners.message.forEach((listener) => listener({ origin, source, data }));
+    },
+    storageEvent: () => listeners.storage.forEach((listener) => listener({})),
+    /** The node answers for `address`: a balance, or an error. */
+    async wallet(address: string, algo: bigint | Error) {
+      const read = wallets.get(address);
+      assert.ok(read, `the page asked for ${address}`);
+      if (algo instanceof Error) read.reject(algo);
+      else read.resolve({ ...wallet(algo), address });
+      await settle();
+    },
+    results() {
+      const out = posted.filter((p) => p.message.type === 'evolve-leaf:result');
+      for (const p of out) assert.equal(p.origin, ACCOUNT_ORIGIN);
+      return out.map((p) => p.message);
+    },
+  };
+}
+const offer = (page: ReturnType<typeof leafPage>): Offer => {
+  const view = page.view();
+  assert.equal(view.at, 'offer');
+  return view as Offer;
+};
+const localAccount = (page: ReturnType<typeof leafPage>): DeviceAccount => {
+  const { account } = offer(page).device;
+  assert.equal(typeof account, 'object');
+  return account as DeviceAccount;
+};
+const result = (status: string, error: string | null, patch: Record<string, unknown> = {}) =>
+  ({ type: 'evolve-leaf:result', v: 1, id: ID, app: 'fairground', gen: 0, status, pubkey: C3, claim: null, error, ...patch });
+const storedPubkey = () => {
+  const { account } = app.leafDevice().read();
+  return typeof account === 'object' ? account.pubkey : account;
+};
+
+test('leaf page: without an opener it listens to nothing and says nothing', () => {
+  const page = leafPage({ opener: false });
+  assert.deepEqual(page.view(), { at: 'no-opener' });
+  assert.equal(page.listening(), 0);
+});
+
+test('leaf page (source check): hello goes to the account origin; only the opener at that origin is heard', () => {
+  store.clear();
+  const page = leafPage();
+  assert.deepEqual(page.posted, [{ message: { type: 'evolve-leaf:hello', v: 1, app: 'fairground' }, origin: ACCOUNT_ORIGIN }]);
+  page.send(message(), 'https://evil.example');
+  page.send(message(), `${ACCOUNT_ORIGIN}.evil.example`);
+  page.send(message(), 'null');
+  for (const source of [{}, null, undefined, { postMessage: page.parent!.postMessage }]) page.send(message(), ACCOUNT_ORIGIN, source);
+  assert.deepEqual(page.view(), { at: 'waiting' });
+  page.send(message());
+  assert.equal(offer(page).decision, 'store');
+});
+
+test('leaf page (taken): only the first valid message counts; later ones, even a mismatch, are not answered', () => {
+  store.clear();
+  const page = leafPage();
+  page.send({ type: 'evolve-leaf' });
+  assert.deepEqual(page.view(), { at: 'waiting' }, 'an invalid message is not taken');
+  page.send(message());
+  const first = page.view();
+  page.send(message({ id: 'f'.repeat(32) }));
+  page.send(message({ expect: { pubkey: other.pubkey } }));
+  assert.equal(page.view(), first);
+  assert.deepEqual(page.results(), []);
+  page.act('store');
+  assert.deepEqual(page.results(), [result('created', null)]);
+});
+
+test('leaf page: keys for another account get one mismatch reply, and nothing is stored', () => {
+  store.clear();
+  const page = leafPage();
+  page.send(message({ expect: { pubkey: other.pubkey } }));
+  assert.deepEqual(page.results(), [result('error', 'mismatch', { pubkey: other.pubkey })]);
+  page.send(message());
+  assert.equal(page.results().length, 1);
+  assert.equal(store.size, 0);
+  assert.equal(page.listening(), 0);
+});
+
+test('leaf page: with no account here, Sign in stores the keys, replies once and goes to the app', () => {
+  for (const [op, status] of [['ensure', 'created'], ['signin', 'signed-in']]) {
+    store.clear();
+    const page = leafPage();
+    page.send(message({ op }));
+    assert.equal(offer(page).decision, 'store');
+    page.act('store');
+    assert.deepEqual(page.results(), [result(status, null)]);
+    assert.deepEqual(app.leafDevice().read(), { account: mine, used: true, vault: false });
+    assert.equal(page.page.navigated, 1);
+    assert.equal(page.listening(), 0);
+    assert.deepEqual(page.view(), { at: 'done' });
+  }
+});
+
+test('leaf page: keep and cancel write nothing; the same account is just signed in', () => {
+  store.clear();
+  restoreOther();
+  const before = new Map(store);
+  let page = leafPage();
+  page.send(message());
+  page.act('keep');
+  assert.deepEqual(page.results(), [result('error', 'kept-existing')]);
+  assert.deepEqual(store, before);
+  page = leafPage();
+  page.send(message());
+  page.act('cancel');
+  assert.deepEqual(page.results(), [result('cancelled', null)]);
+  assert.deepEqual(store, before);
+
+  store.clear();
+  app.restoreAccount(`fairground:${nsecEncode(hexToBytes(C1))}:${C4}`);
+  page = leafPage();
+  page.send(message());
+  assert.equal(offer(page).decision, 'same');
+  page.act('same');
+  assert.deepEqual(page.results(), [result('signed-in', null)]);
+});
+
+test('leaf page: an unused account with an empty wallet is replaced after one click', async () => {
+  store.clear();
+  const { account } = app.loadOrCreateAccount();
+  const page = leafPage();
+  page.send(message());
+  const here = localAccount(page);
+  assert.equal(here.pubkey, account.pubkey);
+  await page.wallet(offer(page).incoming.wallet, 0n);
+  await page.wallet(here.wallet, 0n);
+  assert.equal(offer(page).decision, 'replace');
+  page.act('replace');
+  assert.deepEqual(page.results(), [result('created', null)]);
+  assert.equal(storedPubkey(), C3);
+});
+
+test('leaf page: a funded wallet marks the account used and keeps it; an unread one keeps it', async () => {
+  store.clear();
+  app.loadOrCreateAccount();
+  let page = leafPage();
+  page.send(message());
+  await page.wallet(localAccount(page).wallet, 5n);
+  assert.equal(offer(page).decision, 'keep');
+  assert.equal(offer(page).device.used, true);
+  assert.equal(used(), '"1"');
+
+  store.clear();
+  app.loadOrCreateAccount();
+  page = leafPage();
+  page.send(message());
+  await page.wallet(localAccount(page).wallet, new Error('no node answered'));
+  assert.equal(offer(page).decision, 'keep');
+  assert.equal(used(), undefined);
+  page.act('replace');
+  assert.deepEqual(page.results(), [], 'no replace without an empty wallet');
+});
+
+test('re-check at the click: nothing is written when another tab changed the account after it was shown', async () => {
+  store.clear();
+  app.loadOrCreateAccount();
+  const page = leafPage();
+  page.send(message());
+  await page.wallet(localAccount(page).wallet, 0n);
+  assert.equal(offer(page).decision, 'replace');
+  restoreOther();
+  const before = new Map(store);
+  page.act('replace');
+  assert.deepEqual(store, before, "the other tab's account stays");
+  assert.deepEqual(page.results(), []);
+  assert.equal(offer(page).changed, true);
+  assert.equal(localAccount(page).pubkey, other.pubkey);
+  assert.equal(offer(page).decision, 'keep');
+});
+
+test('re-check at the click: nothing is written when the account was used, or a username signed in, since', async () => {
+  for (const since of [() => storage.markUsed(), () => store.set('fairground.session', '{}')]) {
+    store.clear();
+    app.loadOrCreateAccount();
+    const page = leafPage();
+    page.send(message());
+    await page.wallet(localAccount(page).wallet, 0n);
+    assert.equal(offer(page).decision, 'replace');
+    since();
+    const before = store.get('fairground.account');
+    page.act('replace');
+    assert.equal(store.get('fairground.account'), before);
+    assert.deepEqual(page.results(), []);
+    assert.equal(offer(page).changed, true);
+    assert.notEqual(offer(page).decision, 'replace');
+  }
+});
+
+test('storage event: a change in another tab is shown at once and closes an open second confirmation', () => {
+  store.clear();
+  restoreOther();
+  const page = leafPage();
+  page.send(message());
+  const shown = page.view();
+  page.storageEvent();
+  assert.equal(page.view(), shown, 'nothing changed, nothing to show');
+  page.act('ask-erase');
+  assert.equal(offer(page).confirming, true);
+  restoreThird();
+  page.storageEvent();
+  assert.equal(offer(page).confirming, false);
+  assert.equal(offer(page).changed, true);
+  assert.equal(localAccount(page).pubkey, third.pubkey);
+});
+
+test('confirm flow: a used account is replaced only after the second confirmation', () => {
+  store.clear();
+  restoreOther();
+  const page = leafPage();
+  page.send(message());
+  assert.equal(offer(page).decision, 'keep');
+  page.act('replace');
+  page.act('erase');
+  assert.deepEqual(page.results(), [], 'neither replace nor erase without the second confirmation');
+  assert.equal(storedPubkey(), other.pubkey);
+  page.act('ask-erase');
+  assert.equal(offer(page).confirming, true);
+  assert.deepEqual(page.results(), []);
+  page.act('erase');
+  assert.deepEqual(page.results(), [result('created', null)]);
+  assert.equal(storedPubkey(), C3);
+});
+
+test('confirm flow: the second confirmation erases only the account it showed', () => {
+  store.clear();
+  restoreOther();
+  const page = leafPage();
+  page.send(message());
+  page.act('ask-erase');
+  restoreThird();
+  page.act('erase');
+  assert.deepEqual(page.results(), []);
+  assert.equal(storedPubkey(), third.pubkey);
+  assert.equal(offer(page).confirming, false);
+  assert.equal(offer(page).changed, true);
+});
+
+test('a username sign-in here is never replaced from the page', async () => {
+  store.clear();
+  app.loadOrCreateAccount();
+  store.set('fairground.session', '{}');
+  const page = leafPage();
+  page.send(message());
+  await page.wallet(localAccount(page).wallet, 0n);
+  assert.equal(offer(page).decision, 'vault');
+  for (const action of ['store', 'replace', 'ask-erase', 'erase', 'same'] as const) page.act(action);
+  assert.deepEqual(page.results(), []);
+  page.act('keep');
+  assert.deepEqual(page.results(), [result('error', 'kept-existing')]);
 });
 
 test('inert: nothing in the app links to /leaf/, and the page talks only to the account origin', () => {
@@ -289,8 +603,10 @@ test('inert: nothing in the app links to /leaf/, and the page talks only to the 
       if (/leaf\//i.test(line)) assert.match(line.trim(), /^(\*|\/\*\*|\/\/)/, `only comments mention it: ${file.pathname}`);
     }
   }
+  const flow = readFileSync(new URL('../src/leaf.ts', import.meta.url), 'utf8');
+  assert.equal(flow.match(/\.postMessage\(/g)?.length, 2);
+  assert.equal(flow.match(/\.postMessage\([^;]*, account\);/g)?.length, 2, 'hello and result, both to `account` only');
   const page = readFileSync(new URL('src/leaf.tsx', appDir), 'utf8');
-  assert.equal(page.match(/postMessage\(/g)?.length, 2);
-  assert.equal(page.match(/postMessage\([^;]*, ACCOUNT\);/g)?.length, 2, 'hello and result, both to ACCOUNT only');
-  assert.doesNotMatch(page, /innerHTML|console\.|localStorage|nsecEncode|backupCode|['"]\*['"]/);
+  assert.match(page, /startLeafReceiver\(\{[^]*\}, leafDevice\(\), ACCOUNT\);/);
+  assert.doesNotMatch(page, /postMessage|innerHTML|console\.|localStorage|nsecEncode|backupCode|['"]\*['"]/);
 });
