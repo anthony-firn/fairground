@@ -23,8 +23,11 @@ function onnxRuntime(): Plugin {
 }
 
 /**
- * Refuses a build in which the /leaf/ page, or any code it loads, names a loopback account page or the setting for
- * one: a release page listens to https://account.evolvetech.dev alone (src/leaf.tsx). Local tests use the dev server.
+ * A tripwire, not the guard: refuses a build in which the /leaf/ page, or any code it loads, contains the literal names
+ * localhost, 127.0.0.1, ::1 or VITE_LEAF. It would not see a split string or another spelling of a loopback address.
+ * The guard is src/leaf.tsx: the only code that can name another account page is `accountOrigin`, which allows just
+ * those three hosts and is compiled out of release builds (`import.meta.env.DEV`), leaving
+ * https://account.evolvetech.dev alone. Local tests use the dev server.
  */
 function leafReleaseCheck(): Plugin {
   return {
