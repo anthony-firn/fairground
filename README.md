@@ -228,8 +228,9 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
 - **The iOS app** will need publishing from an Apple developer account enrolled as an organization, which Apple
   requires of apps with wallets.
 - **The public gateway has costs.** Feeds are small and cached, and plain downloads redirect to the creator's file, but
-  stitched downloads stream through the gateway, which uses its bandwidth. Each show may stream 10 GB a day through
-  one gateway instance (configurable); past that, downloads go straight to the creator's file without reads. The
+  stitched downloads stream through the gateway, which uses its bandwidth. Each creator key, across all its shows, may
+  stream 10 GB a day through one gateway instance (configurable), counting the bytes actually streamed; past that,
+  downloads go straight to the creator's file without reads. The
   gateway fetches only audio from public HTTPS hosts (up to 500 MB per episode, 10 MB per read, three redirects); it
   can't check where a public name resolves, so a self-hosted gateway should also block private addresses in its
   firewall. It runs on Netlify only, so during a failover to the backup host feeds are unavailable. Relay operators

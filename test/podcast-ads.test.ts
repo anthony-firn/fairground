@@ -408,12 +408,21 @@ test('the gateway serves feeds, redirects plain downloads, and stitches reads in
     const health = await gw(new Request('https://gw.test/fg/health'));
     assert.equal(health.status, 200);
     assert.equal((await health.json()).relays[0].ok, true);
-    // Each show has a daily budget of stitched bytes; past it, downloads go to the creator's file without reads.
+    // Each creator key has a daily budget of stitched bytes; past it, downloads go to the creator's file without reads.
     const tight = createGateway({ relays: [relay.url], base: '/fg', appUrl: 'https://app.test/', fetch: fileFetch, now: () => T0 + DAY, cacheSeconds: 0, dailyStitchBytes: expected.length });
     assert.equal((await tight(new Request(enclosure))).status, 200);
     const over = await tight(new Request(enclosure));
     assert.equal(over.status, 302, 'over the budget, no more bytes stream through the gateway');
     assert.equal(over.headers.get('Location'), 'https://files.test/episode.mp3');
+    // A download that hangs up after the first bytes is charged for what it streamed, not for what it asked for.
+    const metered = createGateway({ relays: [relay.url], base: '/fg', appUrl: 'https://app.test/', fetch: fileFetch, now: () => T0 + DAY, cacheSeconds: 0, dailyStitchBytes: 2 * expected.length - 1 });
+    for (let i = 0; i < 3; i++) {
+      const started = await metered(new Request(enclosure));
+      assert.equal(started.status, 200, `download ${i + 1} still stitches`);
+      const reader = started.body!.getReader();
+      await reader.read();
+      await reader.cancel();
+    }
     const blockedGw = createGateway({ relays: [relay.url], base: '/fg', appUrl: 'https://app.test/', fetch: fileFetch, blocked: [creator.pubkey] });
     assert.equal((await blockedGw(new Request(`https://gw.test/fg/podcast/${npub}/test-show.xml`))).status, 404, 'operators can take a show down');
 

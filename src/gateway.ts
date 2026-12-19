@@ -43,8 +43,8 @@ export interface GatewayOptions {
   /** Browser origins permitted to use wallet services; defaults to the app's origin. */
   walletOrigins?: string[];
   /**
-   * Stitched bytes one show may stream through this gateway instance per day (default
-   * `STITCH_LIMITS.dailyBytesPerShow`). Past it, downloads redirect to the creator's own file without reads.
+   * Stitched bytes one creator key, across all its shows, may stream through this gateway instance per day (default
+   * `STITCH_LIMITS.dailyBytesPerCreator`). Past it, downloads redirect to the creator's own file without reads.
    */
   dailyStitchBytes?: number;
 }
@@ -123,8 +123,8 @@ export const STITCH_LIMITS = {
   /** Reads spliced into one download, across all breaks. */
   reads: 12,
   redirects: 3,
-  /** Stitched bytes one show may stream through one gateway instance per day, unless `dailyStitchBytes` says otherwise. */
-  dailyBytesPerShow: 10_000_000_000,
+  /** Stitched bytes one creator key may stream through one gateway instance per day, unless `dailyStitchBytes` says otherwise. */
+  dailyBytesPerCreator: 10_000_000_000,
 };
 
 function publicIPv4(a: number[]): boolean {
@@ -284,6 +284,37 @@ export function streamSegments(segments: Segment[], first: number, last: number,
   });
 }
 
+/** Passes a stream through and calls `onEnd` once, with the bytes passed, when it finishes, fails or is cancelled. */
+function metered(source: ReadableStream<Uint8Array>, onEnd: (bytes: number) => void): ReadableStream<Uint8Array> {
+  const reader = source.getReader();
+  let sent = 0;
+  let ended = false;
+  const end = () => {
+    if (!ended) onEnd(sent);
+    ended = true;
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          end();
+          return controller.close();
+        }
+        sent += value.length;
+        controller.enqueue(value);
+      } catch (e) {
+        end();
+        controller.error(e);
+      }
+    },
+    async cancel(reason) {
+      end();
+      await reader.cancel(reason).catch(() => undefined);
+    },
+  });
+}
+
 async function etagOf(segments: Segment[]): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(segments)));
   return `"${[...new Uint8Array(digest)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')}"`;
@@ -338,9 +369,9 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     return data;
   }
 
-  const budget = opts.dailyStitchBytes ?? STITCH_LIMITS.dailyBytesPerShow;
+  const budget = opts.dailyStitchBytes ?? STITCH_LIMITS.dailyBytesPerCreator;
   const streamed = new Map<string, { day: number; bytes: number }>();
-  /** Counts bytes against a show's daily budget; false, counting nothing, when they don't fit. */
+  /** Counts bytes against a creator key's daily budget; false, counting nothing, when they don't fit. */
   function spend(creator: string, bytes: number): boolean {
     const day = Math.floor(clock() / 86400);
     const used = streamed.get(creator)?.day === day ? streamed.get(creator)!.bytes : 0;
@@ -348,6 +379,11 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     streamed.set(creator, { day, bytes: used + bytes });
     if (streamed.size > 10_000) streamed.delete(streamed.keys().next().value!);
     return true;
+  }
+  /** Gives back bytes counted for a download that ended before streaming them all. */
+  function refund(creator: string, bytes: number) {
+    const entry = streamed.get(creator);
+    if (entry?.day === Math.floor(clock() / 86400)) entry.bytes = Math.max(0, entry.bytes - bytes);
   }
 
   let health: { at: number; relays: Promise<{ relay: string; ok: boolean; ms: number }[]> } | undefined;
@@ -506,7 +542,10 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     if (range) headers['Content-Range'] = `bytes ${first}-${last}/${size}`;
     headers['Content-Length'] = String(last - first + 1);
     if (req.method === 'HEAD') return new Response(null, { status, headers });
-    if (!spend(creator, last - first + 1)) return plain('no-store');
-    return new Response(streamSegments(segments, first, last, fetchImpl), { status, headers });
+    // The whole range is counted up front, so downloads at once can't overrun the budget; what a download that stops
+    // early didn't stream is given back, so requests that hang up at once can't use the budget up.
+    const length = last - first + 1;
+    if (!spend(creator, length)) return plain('no-store');
+    return new Response(metered(streamSegments(segments, first, last, fetchImpl), (sent) => refund(creator, length - sent)), { status, headers });
   };
 }
