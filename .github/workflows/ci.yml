@@ -30,6 +30,15 @@ jobs:
       - run: npm run typecheck
       - run: npm run app:build
 
+  vendored:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # Re-hashes every file recorded in THIRD_PARTY.json and compares the vendored ws with its npm registry tarball.
+      - run: python3 tools/check-vendored.py --registry
+
   bootstrap-miner:
     runs-on: ubuntu-26.04
     steps:

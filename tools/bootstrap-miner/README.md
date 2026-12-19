@@ -67,8 +67,9 @@ was observed from the documented pool endpoint on November 16, 2026; it was not
 independently authenticated out of band. A different certificate fails closed and
 requires review, rather than silently accepting any self-signed peer.
 
-`SOURCE.json` identifies the upstream revision, binary hashes and small worker
-changes. The engine and glue come from RandomX-bonanza; the upstream reference
+[`THIRD_PARTY.json`](../../THIRD_PARTY.json) identifies the upstream revisions, file hashes and small worker
+changes; CI re-hashes the files and compares `ws` with its npm registry tarball.
+The engine and glue come from RandomX-bonanza; the upstream reference
 RandomX BSD license, project license/CC0 notice, and ws MIT license are retained.
 No third-party embed, service worker, referral code, developer-fee worker or external
 browser script is loaded. The prebuilt engine is pinned; byte-identical rebuilding

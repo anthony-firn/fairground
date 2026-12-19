@@ -1,0 +1,83 @@
+{
+ "about": "Third-party code kept in this repository and how far it has been checked. Tiers: T1 vendored source with this record; T3 pinned and opaque (prebuilt or too large to read), hash-checked and kept away from keys. tools/check-vendored.py re-hashes every file listed here in CI, and compares registry packages with their tarballs. npm packages installed from package-lock.json are not listed yet.",
+ "items": [
+  {
+   "name": "ws",
+   "version": "8.23.4",
+   "tier": "T1",
+   "path": "tools/bootstrap-miner/vendor/ws",
+   "used_by": "tools/bootstrap-miner/server.mjs (operator-only miner bridge, WebSocket server on 127.0.0.1)",
+   "upstream": "https://github.com/websockets/ws",
+   "upstream_commit": "ad13b491cb21315e96a720087003322b59da0ccd",
+   "artefact": "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz",
+   "artefact_integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==",
+   "licence": "MIT",
+   "local_changes": "none",
+   "provenance": "2026-12-19: all 19 files equal the registry tarball (integrity checked) and the upstream tag 8.23.4 (commit above, git blob ids compared), file by file.",
+   "reviewer": null,
+   "review_date": null,
+   "review_note": "not yet reviewed line by line",
+   "files_sha256": {
+    "LICENSE": "2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef",
+    "README.md": "9fee727f0a8c7fbebca126ba23e7449ffaf6b7cfb871b7bf80a19018fe8218f4",
+    "browser.js": "010da44addea1d88b2b732540c3f1fd0cbcb28926b96623d4c64222e0ead2d0e",
+    "index.js": "924564d5be26d59b9682c4263f68320e48dde7240bd2d1ad17ec305537429dd2",
+    "lib/buffer-util.js": "623dc330f5b5893ce08d37a373a8c2009fa8bb287ded91fdd64e435457e0fcca",
+    "lib/constants.js": "391e823142b8b370e55a2fd32b022deaf03b8415c56000009674ebc86a0b4f86",
+    "lib/event-target.js": "c45d3c6e12d170c860c0c3f1a050aa0f864d9806632b609a1e607d675aba128c",
+    "lib/extension.js": "852564f0f6b460287043803eae732666fb5610f676874354fc89f06aa4e986ed",
+    "lib/limiter.js": "e0469d4b83f6ba764b15f80e1766b75c136fbff68f048f4c050f0b1c7f065f69",
+    "lib/permessage-deflate.js": "d7b2abde7973be67ca057681ddb8d38031478814906241583b8cc6ec1cc16ec0",
+    "lib/receiver.js": "477318e068f686775d8203bbdc77fb9a5e378cc7f94a9befc07360797342d477",
+    "lib/sender.js": "b343e24310aeb924e713767fb7cd445bccf4f3cc3504ceb2c56ce76b89c1cf45",
+    "lib/stream.js": "a56fcb6e2b152097ee820b6f5410b1f71e59819b45d08d9f8bda588fe39070ec",
+    "lib/subprotocol.js": "be3f6323d6f549568577dcba9004c1479d95c65a7abb0fe0c582875b9fac0b7c",
+    "lib/validation.js": "ccf4c146401e00fa0e5d46ededf256e53a2b5ace832880933566f9a26d22e62e",
+    "lib/websocket-server.js": "831d11e8b717c2f0729246a44e735ccf6645bbff08804f1e0698f1ca2d78e248",
+    "lib/websocket.js": "80be452383aab2073f632abf3825f61454e458fc6487b05d770ee15bb0ff5a23",
+    "package.json": "70fb17fd7402375eae4abad2807c0fde68f00f63b94b73597d5cb41b23cca9cf",
+    "wrapper.mjs": "fe154662301fd558f935f9c217fccbe7a7dac02ff39e648a000589403ff27c7f"
+   }
+  },
+  {
+   "name": "RandomX-bonanza",
+   "version": "25741e126a687e39d715f3b921192e6125f450f2",
+   "tier": "T3",
+   "path": "tools/bootstrap-miner/vendor/randomx",
+   "used_by": "tools/bootstrap-miner/web (operator-only miner page; never loaded by the Fairground app)",
+   "upstream": "https://github.com/aa022/RandomX-bonanza",
+   "upstream_commit": "25741e126a687e39d715f3b921192e6125f450f2",
+   "upstream_files": {
+    "CC0-LICENSE": "dist/LICENSE",
+    "LICENSE": "LICENSE",
+    "RandomX.LICENSE": "dist/RandomX.LICENSE",
+    "randomx.js": "dist/randomx.js",
+    "randomx.wasm": "dist/randomx.wasm",
+    "randomx_st.js": "dist/randomx_st.js",
+    "randomx_st.wasm": "dist/randomx_st.wasm"
+   },
+   "licence": "0BSD (project), BSD-3-Clause (RandomX reference code), CC0-1.0 notice",
+   "local_changes": "The engine files are unmodified. package.json is local ({\"type\":\"commonjs\"}, so Node loads the Emscripten glue). tools/bootstrap-miner/web/miner-worker.js is adapted from upstream dist/worker.js; the changes made around the engine are worker CPU duty-cycle control and actual hash counts, a known-answer check in light mode before pool login, then the selected mining mode, and a fixed-address localhost Stratum bridge with on-chain stop conditions.",
+   "local_files": {
+    "package.json": "local"
+   },
+   "derived_files": {
+    "tools/bootstrap-miner/web/miner-worker.js": "fd9700d98a0bebd765605223c13f6afaf2583c299ce683fecd2d3c9dd6dde211"
+   },
+   "provenance": "2026-12-19: the 7 upstream files equal upstream dist/ and LICENSE at the commit above (git blob ids compared). The wasm is upstream's prebuilt Emscripten output: it is not rebuilt here, and a byte-identical rebuild is not claimed. tools/bootstrap-miner/verify-engine.cjs checks RandomX's published known-answer vector in CI.",
+   "reviewer": null,
+   "review_date": null,
+   "review_note": "not reviewed: prebuilt WebAssembly; the JavaScript glue has not been read line by line either",
+   "files_sha256": {
+    "CC0-LICENSE": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+    "LICENSE": "b820c77b0f0ef54ec3bc8c4306e3d84f04a032aa80e1d2d2a07eb55364d69d7b",
+    "RandomX.LICENSE": "7d85758a95990168395d0940b2a103b6be0c2eba3995f00cbb59d23a86c2214e",
+    "package.json": "dbf8353f77358bc12169b7bb7301e1978d5b503e002ee927229a8993672818fc",
+    "randomx.js": "21d38abd037679a88e77b301b52f59c0de609369934c2fcb2a1c479c5e49d389",
+    "randomx.wasm": "29aff01b220f3ecc2105e0ff209ef120fb48efffa9e15b347baf6d1e676da9b6",
+    "randomx_st.js": "8c066278243e927ead89ce1d1bac3e94ead42fa75f52d3f706e9d5b3135f6599",
+    "randomx_st.wasm": "bfd29c57deb0aba258d4781a1653de7dc1ceffca00cd9fc2e9dfa08e5c1432fc"
+   }
+  }
+ ]
+}

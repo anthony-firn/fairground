@@ -357,4 +357,4 @@ the app, or see [evolvetech.dev/support](https://www.evolvetech.dev/support/).
 
 [Apache License 2.0](LICENSE), except `tools/bootstrap-miner/settlement/`, which is GPL-3.0-or-later
 ([its LICENSE](tools/bootstrap-miner/settlement/LICENSE)). Vendored and adapted third-party code in
-`tools/bootstrap-miner/` keeps its own licenses; see its `SOURCE.json` and `vendor/`.
+`tools/bootstrap-miner/` keeps its own licenses; see [THIRD_PARTY.json](THIRD_PARTY.json) and its `vendor/`.
