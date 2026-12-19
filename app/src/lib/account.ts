@@ -60,8 +60,22 @@ export function isUsed(pubkey: string): boolean {
 }
 
 /** The account's backup code, from the keys in memory. The click that shows it marks the account used (You.tsx). */
-export function backupCode(account: Account): string {
+export function backupCode(account: Pick<Account, 'nostrKey' | 'pqSeed'>): string {
   return `fairground:${nsecEncode(account.nostrKey)}:${account.pqSeed}`;
+}
+
+/** The `/leaf/` page's second confirmation: the code of the account it shows, only while storage holds exactly it. */
+function storedBackupCode(account: { pubkey: string; pqSeed: string }): string | undefined {
+  const stored = readStored();
+  if (typeof stored !== 'object' || stored?.pqSeed !== account.pqSeed) return undefined;
+  const nostrKey = hexToBytes(stored.nostrKey);
+  try {
+    return getPublicKey(nostrKey) === account.pubkey ? backupCode({ nostrKey, pqSeed: stored.pqSeed }) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    nostrKey.fill(0);
+  }
 }
 
 /** Accepts a Fairground backup code, or a bare `nsec` from another Nostr app (which gets a new post-quantum key). */
@@ -113,7 +127,7 @@ const readBalance = (address: string) =>
 
 /** This device's side of the `/leaf/` page (`startLeafReceiver`, src/leaf.ts). */
 export function leafDevice(balance = readBalance): LeafDevice {
-  return { read: readDevice, store: storeLeafAccount, markUsed, balance };
+  return { read: readDevice, store: storeLeafAccount, markUsed, backupCode: storedBackupCode, balance };
 }
 
 /** Stores keys handed over by the Evolve account page, as `restoreAccount` does. True when they read back intact. */

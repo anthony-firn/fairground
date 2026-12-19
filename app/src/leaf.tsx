@@ -3,7 +3,8 @@
  * page, so the app itself never runs here. The flow lives in src/leaf.ts (`startLeafReceiver`); this only shows it.
  *
  * Inert until that page exists: it listens only to ACCOUNT, and only to the window that opened it; nothing links here.
- * It shows public keys and wallet addresses, never a secret key, and logs nothing.
+ * It shows public keys and wallet addresses. The one secret it shows is the backup code of this device's own account,
+ * in the second confirmation before that account is erased, so it can be saved first. It logs nothing.
  */
 import { StrictMode, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -58,23 +59,31 @@ function Leaf() {
   if (view.at === 'waiting') return <Page><p className="muted">Waiting for your Evolve account page...</p></Page>;
   if (view.at === 'done') return <Page><p>Done. You can close this window.</p></Page>;
 
-  const { incoming, device, wallets, decision, changed, confirming } = view;
+  const { incoming, device, wallets, decision, changed, confirm } = view;
   const act = receiver.act;
   const local = typeof device.account === 'object' ? device.account : undefined;
   const evolve = <Identity title="Your Evolve account's Fairground account" who={incoming} wallet={wallets.incoming} />;
   const here = local && decision !== 'same' && <Identity title="The account on this device now" who={local} wallet={wallets.local} />;
   const notice = changed && <p className="small bad" role="alert">This device's account changed since this page opened. Check it again.</p>;
 
-  if (confirming) return (
+  if (confirm) return (
     <Page>
       {here}
       {evolve}
       <p><strong>Erase this device's account and use your Evolve account's instead?</strong></p>
       <p className="small">Its keys are deleted from this device. Without its backup code, that account and any money in
-        its wallet, or sent to it later, can't be recovered. To save the code first, keep this account, then open
-        Fairground: You, Account and sign-in, Show backup code.</p>
+        its wallet, or sent to it later, can't be recovered. Save the code somewhere safe first. Anyone with it is you, so
+        keep it private.</p>
+      <div className="card stack">
+        <span className="tiny muted">Backup code of the account on this device now</span>
+        <p className="mono">{confirm.code}</p>
+      </div>
+      <label className="row small">
+        <input type="checkbox" checked={confirm.saved} onChange={(e) => receiver.saved(e.target.checked)} />
+        <span>I saved this backup code somewhere safe.</span>
+      </label>
       <button type="button" className="btn primary block" onClick={() => act('keep')}>Keep this device's account</button>
-      <button type="button" className="btn block" onClick={() => act('erase')}>Erase it and use my Evolve account</button>
+      <button type="button" className="btn block" disabled={!confirm.saved} onClick={() => act('erase')}>Erase it and use my Evolve account</button>
     </Page>
   );
 

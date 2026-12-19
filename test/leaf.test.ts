@@ -559,7 +559,7 @@ test('leaf page: an unused account shows Checking, with nothing to replace it, u
   assert.equal(offer(page).decision, 'checking');
   for (const action of ['replace', 'ask-erase', 'erase', 'store', 'same'] as const) page.act(action);
   assert.deepEqual(page.results(), []);
-  assert.equal(offer(page).confirming, false);
+  assert.equal(offer(page).confirm, undefined);
   await page.wallet(offer(page).incoming.wallet, 0n);
   assert.equal(offer(page).decision, 'checking', "the Evolve account's wallet doesn't settle it");
   await page.wallet(localAccount(page).wallet, 0n);
@@ -631,10 +631,10 @@ test('storage event: a change in another tab is shown at once and closes an open
   page.storageEvent();
   assert.equal(page.view(), shown, 'nothing changed, nothing to show');
   page.act('ask-erase');
-  assert.equal(offer(page).confirming, true);
+  assert.ok(offer(page).confirm);
   restoreThird();
   page.storageEvent();
-  assert.equal(offer(page).confirming, false);
+  assert.equal(offer(page).confirm, undefined);
   assert.equal(offer(page).changed, true);
   assert.equal(localAccount(page).pubkey, third.pubkey);
 });
@@ -650,11 +650,45 @@ test('confirm flow: a used account is replaced only after the second confirmatio
   assert.deepEqual(page.results(), [], 'neither replace nor erase without the second confirmation');
   assert.equal(storedPubkey(), other.pubkey);
   page.act('ask-erase');
-  assert.equal(offer(page).confirming, true);
+  assert.ok(offer(page).confirm);
   assert.deepEqual(page.results(), []);
+  page.receiver.saved(true);
   page.act('erase');
   assert.deepEqual(page.results(), [result('created', null)]);
   assert.equal(storedPubkey(), C3);
+});
+
+test("confirm flow: the old account's backup code is shown, and Erase waits for the tick that it was saved", async () => {
+  store.clear();
+  restoreOther();
+  let page = leafPage();
+  page.send(message());
+  page.receiver.saved(true);
+  assert.equal(offer(page).confirm, undefined, 'no tick before the second confirmation');
+  page.act('ask-erase');
+  assert.deepEqual(offer(page).confirm, { code: code(other, 'C1 nostr R1 gen0'), saved: false });
+  page.act('erase');
+  page.receiver.saved(true);
+  page.receiver.saved(false);
+  page.act('erase');
+  assert.deepEqual(page.results(), []);
+  assert.equal(storedPubkey(), other.pubkey);
+  page.receiver.saved(true);
+  page.act('erase');
+  assert.deepEqual(page.results(), [result('created', null)]);
+
+  // Showing the code is using the account: one never used before counts as used from then on.
+  store.clear();
+  app.loadOrCreateAccount();
+  page = leafPage();
+  page.send(message());
+  await page.wallet(localAccount(page).wallet, new Error('no node answered'));
+  assert.equal(offer(page).device.used, false);
+  page.act('ask-erase');
+  assert.match(offer(page).confirm?.code ?? '', /^fairground:nsec1[a-z0-9]+:[0-9a-f]{64}$/);
+  assert.equal(used(), '"1"');
+  assert.equal(offer(page).device.used, true);
+  assert.equal(offer(page).changed, false);
 });
 
 test('confirm flow: the second confirmation erases only the account it showed', () => {
@@ -663,11 +697,12 @@ test('confirm flow: the second confirmation erases only the account it showed', 
   const page = leafPage();
   page.send(message());
   page.act('ask-erase');
+  page.receiver.saved(true);
   restoreThird();
   page.act('erase');
   assert.deepEqual(page.results(), []);
   assert.equal(storedPubkey(), third.pubkey);
-  assert.equal(offer(page).confirming, false);
+  assert.equal(offer(page).confirm, undefined);
   assert.equal(offer(page).changed, true);
 });
 

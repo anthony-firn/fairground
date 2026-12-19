@@ -188,6 +188,8 @@ export interface LeafDevice {
   /** Stores the keys; true when they read back intact. */
   store(nostrKey: Uint8Array, pqSeed: Uint8Array): boolean;
   markUsed(): void;
+  /** The backup code of `account`, only while storage holds exactly it. */
+  backupCode(account: DeviceAccount): string | undefined;
   balance(address: string): Promise<WalletState>;
 }
 
@@ -202,8 +204,11 @@ export type LeafView =
     decision: Conflict;
     /** The device's account, or what is known about it, changed since the page first showed it. */
     changed: boolean;
-    /** The second confirmation a used account needs before it is replaced. */
-    confirming: boolean;
+    /**
+     * The second confirmation a kept account needs before it is erased: its backup code, and the tick that it was
+     * saved, without which Erase does nothing.
+     */
+    confirm?: { code: string; saved: boolean };
   }
   | { at: 'done' };
 
@@ -213,6 +218,8 @@ export interface LeafReceiver {
   view(): LeafView;
   subscribe(listener: () => void): () => void;
   act(action: LeafAction): void;
+  /** The tick in the second confirmation. */
+  saved(saved: boolean): void;
 }
 
 type Status = 'created' | 'signed-in' | 'cancelled' | 'error';
@@ -241,6 +248,9 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
       return () => void listeners.delete(listener);
     },
     act,
+    saved(saved) {
+      if (!finished && view.at === 'offer' && view.confirm) show({ ...view, confirm: { ...view.confirm, saved } });
+    },
   };
   if (!opener) return receiver;
 
@@ -260,7 +270,7 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     request = check.request;
     const incoming = leafIdentity(request.nostrKey);
     const now = device.read();
-    show({ at: 'offer', incoming, device: now, wallets: { local: undefined, incoming: undefined }, decision: conflict(now, undefined, request), changed: false, confirming: false });
+    show({ at: 'offer', incoming, device: now, wallets: { local: undefined, incoming: undefined }, decision: conflict(now, undefined, request), changed: false });
     readBalance('incoming', incoming.wallet);
     if (typeof now.account === 'object') readBalance('local', now.account.wallet);
   }
@@ -287,7 +297,7 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     const moved = localWallet(now) !== localWallet(view.device);
     const wallets = moved ? { ...view.wallets, local: undefined } : view.wallets;
     const changed = view.changed || !sameDevice(view.device, now);
-    show({ ...view, device: now, wallets, decision: conflict(now, wallets.local, request), changed, confirming: false });
+    show({ ...view, device: now, wallets, decision: conflict(now, wallets.local, request), changed, confirm: undefined });
     const address = localWallet(now);
     if (moved && address) readBalance('local', address);
   }
@@ -297,10 +307,12 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     const req = request;
     if (action === 'keep') return finish(req, 'error', 'kept-existing');
     if (action === 'cancel') return finish(req, 'cancelled', null);
+    // Erase is there only in the second confirmation, and works only once its tick says the code was saved.
+    if (action === 'erase' && !view.confirm?.saved) return;
     const now = device.read();
     const write = action === 'ask-erase' ? 'erase' : action;
-    if (!mayProceed(write, view.device, now, view.wallets.local, req) || (action === 'erase' && !view.confirming)) return refresh(now, true);
-    if (action === 'ask-erase') return show({ ...view, confirming: true });
+    if (!mayProceed(write, view.device, now, view.wallets.local, req)) return refresh(now, true);
+    if (action === 'ask-erase') return confirm(req);
     // This click writes and replies: no other click, double click or message can from here on.
     finished = true;
     if (action === 'same') {
@@ -311,6 +323,16 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
     // Storage refused the keys: say "kept" only when this device's own account is still there, untouched.
     const kept = typeof view.device.account === 'object' && sameAccount(view.device, device.read());
     reply(req, 'error', kept ? 'kept-existing' : 'storage-failed');
+  }
+
+  /** Shows the second confirmation with the shown account's backup code. Showing the code marks the account used. */
+  function confirm(req: LeafRequest) {
+    if (view.at !== 'offer' || typeof view.device.account !== 'object') return;
+    device.markUsed();
+    const now = device.read();
+    const code = device.backupCode(view.device.account);
+    if (!code || !sameAccount(view.device, now)) return refresh(now, true);
+    show({ ...view, device: now, decision: conflict(now, view.wallets.local, req), confirm: { code, saved: false } });
   }
 
   function finish(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: LeafError | null) {
