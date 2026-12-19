@@ -115,6 +115,8 @@ A code-reading audit found the problems below; each fix has a test that shows th
   once per cache period), and the same /64 change in the site's edge function copy.
 - Payment addresses are checked when listings, stores, quotes, support pages and relay payouts are read, so a
   malformed `payto` makes them unpayable instead of breaking the payment sheet.
+- Paying without a balance counts the extra again right before the final payment group, so money that lands
+  while converting is asked about instead of closing out to the first recipient.
 
 ## Direction for later work
 

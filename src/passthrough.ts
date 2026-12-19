@@ -125,20 +125,23 @@ export async function passThrough(keys: WalletKeys, requests: PaymentRequest[], 
     o.onSetUp?.();
     state = await walletState(keys.address, algod, f);
   }
-  {
-    // Ask before an unexpectedly large amount goes to the recipient: dollars already converted and ALGO still to convert
-    // are counted together against what is still owed.
+  // Ask before an unexpectedly large amount goes to the recipient: dollars already converted and ALGO still to convert
+  // are counted together against what is still owed.
+  const askAboutExtra = async (): Promise<PassThrough | undefined> => {
     const extra = await extraHeld(total, state, o);
     const agreed = o.acceptedExtra ?? 0n;
     if (extraNeedsAsking(extra > agreed ? extra - agreed : 0n, total)) return { status: 'extra', extra, to: requests[0].to };
     // An accepted extra never lifts the per-payment ceiling.
     if (extraOverCeiling(extra, total)) throw new Error(`With the extra, this would be over the $${NO_BALANCE_CEILING / 1_000_000n} limit for payments without a balance in this early release. Keep the extra as your balance instead.`);
-  }
+  };
+  const ask = await askAboutExtra();
+  if (ask) return ask;
   const spare = state.algo - PASS_THROUGH_RESERVE;
-  if (state.usdc < total && spare >= 100_000n) {
-    await convert(keys, 0, USDC_ASSET_ID, spare, o);
-    state = await walletState(keys.address, algod, f);
-  }
+  if (state.usdc < total && spare >= 100_000n) await convert(keys, 0, USDC_ASSET_ID, spare, o);
+  // Whatever arrived since the check above would close out to the first recipient too: count it again.
+  state = await walletState(keys.address, algod, f);
+  const late = await askAboutExtra();
+  if (late) return late;
   let pay = requests;
   if (state.usdc < total) {
     if (!o.flexible || !state.usdc) return { status: 'short', usdc: state.usdc, total };

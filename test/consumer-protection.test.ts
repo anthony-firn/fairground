@@ -106,6 +106,20 @@ test('an agreed extra is an amount: more arriving afterwards asks again', async 
   assert.equal(chain.accounts.get(to)!.usdc, 0n);
 });
 
+test('money that arrives while converting is counted again before anything is paid on', async () => {
+  const { chain, net, payer, recipient } = setup();
+  const to = recipient();
+  chain.fund(payer.address, await algoToBuy(5_000_000n, net));
+  // $10 of USDC lands in the wallet after the extra was checked, while the router converts.
+  const routerFetch: typeof fetch = async (input, init) => {
+    if (String(input).includes('/prepare/swap')) chain.fund(payer.address, 0n, 10_000_000n);
+    return net.routerFetch(input, init);
+  };
+  const r = await passThrough(payer, [{ to, amount: 5_000_000n, memo: 'm' }], { ...net, routerFetch, ownsHolding: false });
+  assert.equal(r.status, 'extra', 'the payer is asked instead of the $10 closing out to the recipient');
+  assert.equal(chain.accounts.get(to)!.usdc, 0n);
+});
+
 test('an accepted extra cannot take a payment over the $250 ceiling', async () => {
   const { chain, net, payer, recipient } = setup();
   const to = recipient();
