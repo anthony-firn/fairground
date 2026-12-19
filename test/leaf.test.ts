@@ -236,11 +236,17 @@ registerHooks({
   },
 });
 const store = new Map<string, string>();
+/** `fail` makes every write throw, as full or blocked storage does; `set` runs after each write. */
+const hooks: { fail?: boolean; set?: () => void } = {};
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: {
     getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    setItem(k: string, v: string) {
+      if (hooks.fail) throw new Error('QuotaExceededError');
+      store.set(k, String(v));
+      hooks.set?.();
+    },
     removeItem: (k: string) => void store.delete(k),
   },
 });
@@ -431,6 +437,24 @@ test('leaf page: with no account here, Sign in stores the keys, replies once and
     assert.equal(page.listening(), 0);
     assert.deepEqual(page.view(), { at: 'done' });
   }
+});
+
+test('leaf page (finished): one reply, whatever is clicked while it is written and sent, or after', () => {
+  store.clear();
+  const page = leafPage();
+  page.send(message());
+  hooks.set = () => page.act('cancel');
+  const post = page.parent!.postMessage;
+  page.parent!.postMessage = (m, origin) => {
+    post(m, origin);
+    page.act('cancel');
+    page.act('store');
+  };
+  page.act('store');
+  hooks.set = undefined;
+  for (const action of ['store', 'cancel', 'keep', 'same'] as const) page.act(action);
+  assert.deepEqual(page.results(), [result('created', null)]);
+  assert.equal(page.page.navigated, 1);
 });
 
 test('leaf page: keep and cancel write nothing; the same account is just signed in', () => {

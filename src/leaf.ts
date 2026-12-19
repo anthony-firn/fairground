@@ -239,6 +239,8 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
   if (!opener) return receiver;
 
   let taken = false;
+  /** Set once a reply is certain; nothing else is done after it. */
+  let finished = false;
   let request: LeafRequest | undefined;
   const stops = [win.listen('message', onMessage), win.listen('storage', () => refresh(device.read(), false))];
   opener.postMessage({ type: 'evolve-leaf:hello', v: 1, app: LEAF_APP }, account);
@@ -285,22 +287,32 @@ export function startLeafReceiver(win: LeafWindow, device: LeafDevice, account =
   }
 
   function act(action: LeafAction) {
-    if (view.at !== 'offer' || !request) return;
-    if (action === 'keep') return finish(request, 'error', 'kept-existing');
-    if (action === 'cancel') return finish(request, 'cancelled', null);
+    if (finished || view.at !== 'offer' || !request) return;
+    const req = request;
+    if (action === 'keep') return finish(req, 'error', 'kept-existing');
+    if (action === 'cancel') return finish(req, 'cancelled', null);
     const now = device.read();
     const write = action === 'ask-erase' ? 'erase' : action;
-    if (!mayProceed(write, view.device, now, view.wallets.local, request) || (action === 'erase' && !view.confirming)) return refresh(now, true);
+    if (!mayProceed(write, view.device, now, view.wallets.local, req) || (action === 'erase' && !view.confirming)) return refresh(now, true);
     if (action === 'ask-erase') return show({ ...view, confirming: true });
+    // This click writes and replies: no other click, double click or message can from here on.
+    finished = true;
     if (action === 'same') {
       device.markUsed();
-      return finish(request, 'signed-in', null);
+      return reply(req, 'signed-in', null);
     }
-    if (device.store(request.nostrKey, request.pqSeed)) finish(request, request.op === 'ensure' ? 'created' : 'signed-in', null);
-    else finish(request, 'error', 'kept-existing');
+    if (device.store(req.nostrKey, req.pqSeed)) reply(req, req.op === 'ensure' ? 'created' : 'signed-in', null);
+    else reply(req, 'error', 'kept-existing');
   }
 
   function finish(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: 'kept-existing' | 'mismatch' | null) {
+    if (finished) return;
+    finished = true;
+    reply(about, status, error);
+  }
+
+  /** The one result message; then the keys are zeroed and the page leaves. */
+  function reply(about: Pick<LeafRequest, 'id' | 'gen' | 'pubkey'>, status: Status, error: 'kept-existing' | 'mismatch' | null) {
     const { id, gen, pubkey } = about;
     stops.forEach((stop) => stop());
     opener!.postMessage({ type: 'evolve-leaf:result', v: 1, id, app: LEAF_APP, gen, status, pubkey, claim: null, error }, account);
