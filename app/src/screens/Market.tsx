@@ -250,7 +250,7 @@ function OrderSheet({ seller, payTo, lines, options, title, onClose }: {
 
   async function place() {
     const { orderId, nonce } = newOrderId(account.pubkey);
-    const o: Order = { type: 'fairground/order', orderId, lines, total: total.toString(), fulfillment, note, payTo };
+    const o: Order = { type: 'fairground/order', orderId, nonce, lines, total: total.toString(), fulfillment, note, payTo };
     try {
       await sendMessage(account, seller, `New order: ${lines.map((l) => `${l.quantity}× ${l.title}`).join(', ')} · $${formatUsd(total)} · ${FULFILLMENT_LABELS[fulfillment]}${note ? `\n${note}` : ''}`, o);
       save('orders', [...load<StoredOrder[]>('orders', []), { order: o, nonce, seller, at: nowSeconds() }]);
@@ -656,7 +656,7 @@ export function useAcceptQuote() {
   async function accept(quote: Quote, helper: string) {
     const { orderId, nonce } = newOrderId(account.pubkey);
     const lines = [{ listing: quote.listing, title: quote.title, quantity: 1, unitPrice: quote.amount }];
-    const order: Order = { type: 'fairground/order', orderId, lines, total: quote.amount, fulfillment: 'onsite', note: 'Accepted your offer', payTo: quote.payTo };
+    const order: Order = { type: 'fairground/order', orderId, nonce, lines, total: quote.amount, fulfillment: 'onsite', note: 'Accepted your offer', payTo: quote.payTo };
     try {
       await sendMessage(account, helper, `Accepted your offer for “${quote.title}” ($${formatUsd(BigInt(quote.amount))}).`, order);
       save('orders', [...load<StoredOrder[]>('orders', []), { order, nonce, seller: helper, at: nowSeconds() }]);

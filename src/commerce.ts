@@ -5,7 +5,8 @@
  * Listings are NIP-99 classified listings (kind 30402), so other Nostr marketplaces show Fairground's and Fairground
  * shows theirs. A storefront groups a seller's listings. Orders travel as encrypted direct messages, and the buyer pays
  * the seller's wallet directly. The payment memo carries an order id that commits to the buyer, so later only that
- * buyer can attach a review to the payment. Reliability is built from those verified reviews, and credentials from
+ * buyer can attach a review to the payment, and the order tells the seller the secret behind it, so a copy of the public
+ * number sent by someone else can't take the order's place. Reliability is built from those verified reviews, and credentials from
  * attestations by issuers the reader trusts and vouches from people they follow.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -228,7 +229,8 @@ export function parseStore(ev: Event, pqKeyOf: KeyLookup): Store | undefined {
 
 /**
  * An order id that commits to the buyer: sha256(buyer pubkey || nonce). It goes in the public payment memo, which
- * reveals nothing about who paid; showing the nonce later proves the payment was theirs.
+ * reveals nothing about who paid; showing the nonce later proves the payment was theirs. The order carries the nonce
+ * to the seller privately, so the seller can tell the buyer's order from a copy of its number sent by someone else.
  */
 export function newOrderId(buyer: string): { orderId: string; nonce: string } {
   const nonce = bytesToHex(randomBytes(16));
@@ -250,6 +252,8 @@ export interface OrderLine {
 export interface Order {
   type: 'fairground/order';
   orderId: string;
+  /** The secret behind `orderId` (`orderIdFor`), which proves the number is the sender's. Older orders lack it. */
+  nonce?: string;
   lines: OrderLine[];
   /** Micro-dollars, as a decimal string. */
   total: string;
@@ -277,11 +281,15 @@ export function orderTotal(lines: OrderLine[]): bigint {
 export function parseOrder(json: unknown): Order | undefined {
   const o = json as Partial<Order> | null;
   if (!o || o.type !== 'fairground/order' || !/^[0-9a-f]{64}$/.test(o.orderId ?? '')) return undefined;
+  if (o.nonce !== undefined && !/^[0-9a-f]{32}$/.test(String(o.nonce))) return undefined;
   if (!Array.isArray(o.lines) || !o.lines.length || o.lines.length > 50) return undefined;
   const lines = o.lines.filter((l) => l && typeof l.title === 'string' && Number.isInteger(l.quantity) && l.quantity > 0 && /^\d+$/.test(l.unitPrice));
   if (lines.length !== o.lines.length || !/^\d+$/.test(o.total ?? '') || BigInt(o.total!) !== orderTotal(lines)) return undefined;
   if (!o.payTo?.rail || !o.payTo.address || !['pickup', 'delivery', 'shipping', 'onsite', 'remote'].includes(o.fulfillment as string)) return undefined;
-  return { type: o.type, orderId: o.orderId!, lines, total: o.total!, fulfillment: o.fulfillment!, note: String(o.note ?? '').slice(0, 2000), payTo: o.payTo };
+  return {
+    type: o.type, orderId: o.orderId!, ...(o.nonce !== undefined ? { nonce: o.nonce } : {}), lines, total: o.total!, fulfillment: o.fulfillment!,
+    note: String(o.note ?? '').slice(0, 2000), payTo: o.payTo,
+  };
 }
 
 export function parseOrderUpdate(json: unknown): OrderUpdate | undefined {
@@ -333,19 +341,37 @@ export interface OrderCheck {
   problems: string[];
 }
 
+/** An order as the seller received it: `from` is the sender of the private message that carried it. */
+export interface ReceivedOrder {
+  order: Order;
+  from: string;
+}
+
 /**
  * Incoming orders judged by the seller's own terms, not the buyer's copy of them: an order must ask to be paid at one
  * of the seller's addresses, every line must be one of their listings or quotes, and its order number must belong to
- * one order only, since a payment memo can count for one order.
+ * one order only, since a payment memo can count for one order. The number is public once paid, so an order whose
+ * nonce proves the number is its sender's (`orderIdFor`) keeps it, and copies from anyone else count for nothing. An
+ * order without a nonce (older apps) counts only when no other order uses its number.
  */
-export function checkOrders(orders: Order[], terms: SellerTerms): OrderCheck[] {
-  const uses = new Map<string, number>();
-  for (const o of orders) uses.set(o.orderId, (uses.get(o.orderId) ?? 0) + 1);
-  return orders.map((order) => {
+export function checkOrders(received: ReceivedOrder[], terms: SellerTerms): OrderCheck[] {
+  const proven = ({ order, from }: ReceivedOrder) => order.nonce !== undefined && orderIdFor(from, order.nonce) === order.orderId;
+  const uses = new Map<string, { all: number; proven: number }>();
+  for (const r of received) {
+    const u = uses.get(r.order.orderId) ?? { all: 0, proven: 0 };
+    u.all++;
+    if (proven(r)) u.proven++;
+    uses.set(r.order.orderId, u);
+  }
+  return received.map((r) => {
+    const { order } = r;
     const problems: string[] = [];
     const ours = terms.addresses.includes(order.payTo.address);
     if (!ours) problems.push('It asks to be paid at an address that isn’t yours.');
-    if (uses.get(order.orderId)! > 1) problems.push('Its order number is used by another order too, so no payment can be matched to it.');
+    const u = uses.get(order.orderId)!;
+    const own = proven(r) ? u.proven === 1 : order.nonce === undefined && u.all === 1;
+    if (order.nonce !== undefined && !proven(r)) problems.push("Its order number wasn't made by the person who sent it, so no payment can be matched to it.");
+    else if (!own) problems.push('Its order number is used by another order too, so no payment can be matched to it.');
     let due: bigint | undefined = 0n;
     for (const l of order.lines) {
       const price = terms.prices.get(l.listing);
@@ -357,7 +383,7 @@ export function checkOrders(orders: Order[], terms: SellerTerms): OrderCheck[] {
       if (BigInt(l.unitPrice) !== price) problems.push(`“${l.title}” is priced at $${formatUsd(BigInt(l.unitPrice))}; yours is $${formatUsd(price)}.`);
       if (due !== undefined) due += price * BigInt(l.quantity);
     }
-    return { order, due: ours && uses.get(order.orderId) === 1 ? due : undefined, problems };
+    return { order, due: ours && own ? due : undefined, problems };
   });
 }
 

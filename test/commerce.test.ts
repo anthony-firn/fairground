@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { randomBytes } from '@noble/hashes/utils.js';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
@@ -119,43 +120,68 @@ test('an order is paid when transfers with its memo reach the total', async () =
   assert.equal((await orderPayment(order, chain([t('5'), t('5'), t('5')]), 0, BigInt(order.total))).paid, parseUsd('5'), 'one transfer listed twice counts once');
 });
 
+const bike = parseListing(fromRelay(createListing(seller.nostrKey, seller.pq, {
+  type: 'item', title: 'Bike', description: 'Road bike', price: { amount: '500', currency: 'USD' }, images: [], categories: [], payTo, fulfillment: ['pickup'],
+})))!;
+/** An order for the bike, as the buyer's app sends it: with the nonce behind its number. */
+const orderFor = (over: Partial<Order> = {}, unitPrice = priceMicros(bike.price!).toString()): Order => {
+  const lines = [{ listing: bike.address, title: 'Bike', quantity: 1, unitPrice }];
+  return { type: 'fairground/order', ...newOrderId(buyer.pubkey), lines, total: orderTotal(lines).toString(), fulfillment: 'pickup', note: '', payTo, ...over };
+};
+const fromBuyer = (order: Order) => ({ order, from: buyer.pubkey });
+
 test('a seller counts an order as paid only at their own address and prices, and each order number once', async () => {
-  const bike = parseListing(fromRelay(createListing(seller.nostrKey, seller.pq, {
-    type: 'item', title: 'Bike', description: 'Road bike', price: { amount: '500', currency: 'USD' }, images: [], categories: [], payTo, fulfillment: ['pickup'],
-  })))!;
   const terms = sellerTerms([bike], [], [], payTo.address);
   const buyersOther = { rail: RAIL, address: encodeAddress(randomBytes(32)) };
-  const orderFor = (over: Partial<Order> = {}, unitPrice = priceMicros(bike.price!).toString()): Order => {
-    const lines = [{ listing: bike.address, title: 'Bike', quantity: 1, unitPrice }];
-    return { type: 'fairground/order', orderId: newOrderId(buyer.pubkey).orderId, lines, total: orderTotal(lines).toString(), fulfillment: 'pickup', note: '', payTo, ...over };
-  };
   const pay = (o: Order, to: string, amount: bigint): Transfer => ({ id: `T-${o.orderId}`, sender: 'B', receiver: to, amount, note: MEMO.order(o.orderId), time: 1 });
 
   // The buyer names a second wallet of their own and pays it.
   const selfPaid = orderFor({ payTo: buyersOther });
-  const [a] = checkOrders([selfPaid], terms);
+  const [a] = checkOrders([fromBuyer(selfPaid)], terms);
   assert.equal(a.due, undefined, 'no payment counts for an order that pays someone else');
   assert.match(a.problems[0], /isn’t yours/);
 
   // The buyer prices a $500 bike at one micro-dollar and pays that.
   const cheap = orderFor({}, '1');
-  const [b] = checkOrders([cheap], terms);
+  const [b] = checkOrders([fromBuyer(cheap)], terms);
   assert.equal(b.due, parseUsd('500'), 'what is owed comes from the listing, not the order');
   assert.match(b.problems[0], /priced at \$0\.000001; yours is \$500/);
   assert.equal((await orderPayment(cheap, chain([pay(cheap, payTo.address, 1n)]), 0, b.due!)).complete, false);
 
   // The buyer sends a second order with the number of one they already paid.
   const first = orderFor();
-  const again = { ...orderFor(), orderId: first.orderId };
-  const checks = checkOrders([first, again], terms);
+  const again = { ...orderFor(), orderId: first.orderId, nonce: first.nonce };
+  const checks = checkOrders([first, again].map(fromBuyer), terms);
   assert.deepEqual(checks.map((c) => c.due), [undefined, undefined], 'one payment can’t pay two orders');
   assert.match(checks[1].problems[0], /used by another order/);
 
   const honest = orderFor();
-  const [ok] = checkOrders([honest], terms);
+  const [ok] = checkOrders([fromBuyer(honest)], terms);
   assert.deepEqual(ok.problems, []);
   assert.equal((await orderPayment(honest, chain([pay(honest, payTo.address, parseUsd('500'))]), 0, ok.due!)).complete, true);
-  assert.equal(checkOrders([orderFor({ lines: [{ listing: '30402:someone:else', title: 'Bike', quantity: 1, unitPrice: '1' }] })], terms)[0].due, undefined, 'unknown listings can’t be priced');
+  assert.equal(checkOrders([fromBuyer(orderFor({ lines: [{ listing: '30402:someone:else', title: 'Bike', quantity: 1, unitPrice: '1' }] }))], terms)[0].due, undefined, 'unknown listings can’t be priced');
+});
+
+test('someone who copies a paid order number from the public memo can not take the order away from its buyer', () => {
+  const terms = sellerTerms([bike], [], [], payTo.address);
+  const honest = orderFor();
+  assert.equal(parseOrder(JSON.parse(JSON.stringify(honest)))?.nonce, honest.nonce, 'the nonce travels with the order');
+  assert.equal(parseOrder({ ...honest, nonce: 'not a nonce' }), undefined);
+  // The number is on chain once paid. A stranger sends the seller an order with it, without the nonce or with it.
+  const copied = { order: { ...honest, nonce: undefined, note: 'copied from the memo' }, from: stranger.pubkey };
+  const withNonce = { order: { ...honest, note: 'nonce leaked somehow' }, from: stranger.pubkey };
+  const checks = checkOrders([fromBuyer(honest), copied, withNonce], terms);
+  assert.deepEqual(checks.map((c) => c.due), [parseUsd('500'), undefined, undefined], 'the buyer who proves the number keeps the order');
+  assert.deepEqual(checks[0].problems, []);
+  assert.match(checks[1].problems.join(' '), /used by another order/);
+  assert.match(checks[2].problems.join(' '), /wasn't made by the person who sent it/);
+  // Orders from older apps carry no nonce and keep the strict rule: a reused number counts for neither order.
+  const legacy = { ...honest, nonce: undefined };
+  assert.equal(checkOrders([fromBuyer(legacy)], terms)[0].due, parseUsd('500'));
+  assert.deepEqual(checkOrders([fromBuyer(legacy), { ...copied, order: legacy }], terms).map((c) => c.due), [undefined, undefined]);
+  // The app sends the nonce with every order it places.
+  const market = readFileSync(new URL('../app/src/screens/Market.tsx', import.meta.url), 'utf8');
+  assert.equal(market.match(/type: 'fairground\/order', orderId, nonce,/g)?.length, 2);
 });
 
 test('only the paying buyer can attach a review to a payment, once', async () => {

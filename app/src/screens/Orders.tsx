@@ -154,7 +154,7 @@ function Selling() {
     messages.filter((m) => m.from === account.pubkey).map((m) => parseQuote(m.data)).filter((q): q is Quote => !!q && q.payTo.rail === RAIL),
     payoutAddress(),
   );
-  const checks = listings.loading || stores.loading ? [] : checkOrders(incoming.map((x) => x.order), terms);
+  const checks = listings.loading || stores.loading ? [] : checkOrders(incoming.map(({ m, order }) => ({ order, from: m.from })), terms);
   return <>{incoming.map(({ m, order }, i) => <IncomingOrder key={m.id} order={order} check={checks[i]} buyer={m.from} at={m.at} messages={messages} />)}</>;
 }
 

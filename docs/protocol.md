@@ -537,14 +537,16 @@ tags: [["d", <slug>], ["name", …], ["type", shop | restaurant | services], ["p
 These are private NIP-17 messages (kind 14, sealed and gift-wrapped). The readable text goes in the content, and the
 structured data in a `["fairground", <json>]` tag:
 
-- `fairground/order`: `orderId`, `lines` (`listing`, `title`, `quantity`, `unitPrice` in micro-dollars), `total`
-  (which must equal the lines), `fulfillment`, `note`, `payTo`.
+- `fairground/order`: `orderId`, `nonce` (32 hex characters; older apps omit it), `lines` (`listing`, `title`,
+  `quantity`, `unitPrice` in micro-dollars), `total` (which must equal the lines), `fulfillment`, `note`, `payTo`.
 - `fairground/quote`: a helper's price for a request (`listing`, `title`, `amount`, `payTo`).
 - `fairground/order-status`: `accepted`, `declined`, `ready`, `on-the-way`, `completed` or `cancelled`, sent by the
   seller.
 - `fairground/order-paid`: `txid`, sent by the buyer.
 
-`orderId = sha256("<buyer pubkey>:<nonce>")`, and the payment memo is `fairground:order:<orderId>`.
+`orderId = sha256("<buyer pubkey>:<nonce>")`, and the payment memo is `fairground:order:<orderId>`. The seller counts
+an order whose nonce gives its `orderId` for the message's sender as that number's order; copies of the number from
+anyone else count for nothing.
 
 ## Review (3479)
 
