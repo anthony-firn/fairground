@@ -4,7 +4,7 @@ import { finalizeEvent, type Event } from 'nostr-tools/pure';
 import { DEFAULT_INDEX_POLICY } from '@core/defaults.ts';
 import { KIND } from '@core/kinds.ts';
 import { keyLookup, type KeyLookup } from '@core/pq.ts';
-import { FIXED_INDEX, indexedAmount, resolvedPeriods, resolveIndexValue, type IndexedPrice } from '@core/pricing.ts';
+import { FIXED_INDEX, indexedAmount, resolvedValues, type IndexedPrice } from '@core/pricing.ts';
 import type { Account } from './account.ts';
 import { publish, query, relays } from './net.ts';
 import { load, save } from './storage.ts';
@@ -28,7 +28,7 @@ export function rememberBinding(binding: Event): void {
 export interface IndexState {
   attestations: Event[];
   pqKeyOf: KeyLookup;
-  /** The newest period trusted publishers agree on, if any. */
+  /** The newest period trusted publishers agree on, if any, that hasn't jumped implausibly (resolvedValues). */
   latest?: string;
   value(period: string): bigint | undefined;
 }
@@ -42,8 +42,8 @@ export function loadIndex(): Promise<IndexState> {
       query({ kinds: [KIND.indexValue], authors: policy.publishers }, 4000),
       pqKeys(policy.publishers),
     ]);
-    const latest = resolvedPeriods(attestations, policy, pqKeyOf)[0];
-    return { attestations, pqKeyOf, latest, value: (p) => resolveIndexValue(attestations, policy, p, pqKeyOf) };
+    const values = resolvedValues(attestations, policy, pqKeyOf, Math.floor(Date.now() / 1000));
+    return { attestations, pqKeyOf, latest: [...values.keys()].at(-1), value: (p) => values.get(p) };
   })();
   return indexCache;
 }

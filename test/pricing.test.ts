@@ -5,6 +5,7 @@ import {
   createIndexAttestation,
   DEFAULT_INDEX,
   formatUsd,
+  indexChangeProblem,
   indexedAmount,
   parseIndexValue,
   parseUsd,
@@ -58,9 +59,9 @@ test('disagreement, untrusted publishers and late attestations do not count', ()
   const outsider = [attest(p1, '2026-08', '330.000'), attest(stranger, '2026-08', '330.000')];
   assert.equal(resolveIndexValue(outsider, policy, '2026-08', lookup), undefined);
 
-  const late = [attest(p1, '2026-08', '330.000', 100), attest(p2, '2026-08', '330.000', 200)];
-  assert.equal(resolveIndexValue(late, policy, '2026-08', lookup, 150), undefined);
-  assert.equal(resolveIndexValue(late, policy, '2026-08', lookup, 200), 330_000n);
+  const late = [attest(p1, '2026-08', '330.000', 1_790_000_100), attest(p2, '2026-08', '330.000', 1_790_000_200)];
+  assert.equal(resolveIndexValue(late, policy, '2026-08', lookup, 1_790_000_150), undefined);
+  assert.equal(resolveIndexValue(late, policy, '2026-08', lookup, 1_790_000_200), 330_000n);
 
   const flipFlop = [...late, attest(p1, '2026-08', '329.000', 300)];
   assert.equal(resolveIndexValue(flipFlop, policy, '2026-08', lookup), undefined);
@@ -70,4 +71,21 @@ test('resolved periods are listed newest first', () => {
   const all = ['2026-08', '2026-09', '2026-10'].flatMap((period) => [attest(p1, period, '330'), attest(p2, period, '330')]);
   all.push(attest(p1, '2026-11', '331'));
   assert.deepEqual(resolvedPeriods(all, policy, lookup), ['2026-10', '2026-09', '2026-08']);
+});
+
+test('a value that jumps more than 3% a month from the last accepted one is refused, and so is a month still to come', () => {
+  const T = 1_793_000_000; // 2026-10-26
+  const both = (period: string, value: string, at = T) => [attest(p1, period, value, at), attest(p2, period, value, at)];
+  const honest = [...both('2026-07', '329.000'), ...both('2026-08', '330.000'), ...both('2026-09', '331.000')];
+  assert.deepEqual(resolvedPeriods(honest, policy, lookup, T), ['2026-09', '2026-08', '2026-07']);
+  // A stolen publisher key signs 100 times the value for a new month, then keeps going from there.
+  const stolen = [...honest, ...both('2026-10', '33100.000'), ...both('2026-11', '33200.000')];
+  assert.equal(resolveIndexValue(stolen, policy, '2026-10', lookup), undefined, 'a 100x month is refused');
+  assert.equal(resolveIndexValue(stolen, policy, '2026-11', lookup), undefined, 'and so is everything built on it');
+  assert.equal(resolvedPeriods(stolen, policy, lookup)[0], '2026-09', 'prices stay on the last plausible month');
+  assert.equal(resolveIndexValue([...honest, ...both('2026-10', '200.000')], policy, '2026-10', lookup), undefined, 'nor may it jump backwards');
+  assert.equal(resolveIndexValue([...honest, ...both('2026-11', '335.000')], policy, '2026-11', lookup), 335_000n, 'a gap of two months allows two months of change');
+  assert.equal(resolveIndexValue([...honest, ...both('2027-06', '340.000')], policy, '2027-06', lookup, T), undefined, 'a month that hasn’t come yet doesn’t count');
+  assert.match(indexChangeProblem('2026-09', 331_000n, '2026-10', 380_000n) ?? '', /3%/);
+  assert.equal(indexChangeProblem('2026-09', 331_000n, '2026-10', 340_000n), undefined);
 });

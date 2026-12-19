@@ -103,6 +103,11 @@ A code-reading audit found the problems below; each fix has a test that shows th
   device that was signed in before the passkey was added no longer republishes a password-only vault: sync stops
   there until it signs in again. Remaining limit: versions published before the passkey stay openable with the old
   password and hold the account key (and so the wallet key) as it was; only new account keys remove that.
+- Index values: clients refuse a month that moves more than 3% a month from the last accepted value, either way, or
+  that is for a month still to come (`resolvedValues` in `src/pricing.ts`); before, a stolen publisher key could sign
+  100 times the CPI for a new month and every indexed price followed. The publisher refuses to sign such a value too.
+  The signing workflow pins its actions by commit and installs with `npm ci --ignore-scripts` and no shared cache,
+  so no dependency code runs at install time in the job that holds `FAIRGROUND_INDEX_KEY`. CI pins the same actions.
 
 ## Direction for later work
 

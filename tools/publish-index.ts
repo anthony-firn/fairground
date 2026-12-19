@@ -13,7 +13,7 @@ import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import { DEFAULT_RELAYS } from '../src/defaults.ts';
 import { KIND } from '../src/kinds.ts';
 import { createPqBinding, generatePqKeys } from '../src/pq.ts';
-import { createIndexAttestation, DEFAULT_INDEX } from '../src/pricing.ts';
+import { createIndexAttestation, DEFAULT_INDEX, indexChangeProblem, parseIndexValue } from '../src/pricing.ts';
 import { tagValue } from '../src/tags.ts';
 import WebSocket from 'ws';
 
@@ -70,6 +70,11 @@ async function main(args: string[]) {
   const targets = relays.length ? relays : DEFAULT_RELAYS;
 
   const readings = await fetchCpi();
+  // Clients refuse a month that moves implausibly from the one before (pricing.ts); refuse to sign one too.
+  for (let i = 0; i + 1 < readings.length; i++) {
+    const problem = indexChangeProblem(readings[i + 1].period, parseIndexValue(readings[i + 1].value), readings[i].period, parseIndexValue(readings[i].value));
+    if (problem) throw new Error(`refusing to publish: ${problem}`);
+  }
   const pool = new SimplePool();
   try {
     // Relays index only single-letter tags, so filter by index id here rather than in the query.

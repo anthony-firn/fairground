@@ -105,6 +105,55 @@ function readings(attestations: Event[], policy: IndexPolicy, period: string, pq
 }
 
 /** The value at least `threshold` trusted publishers attest for `period`, or undefined if too few agree or any disagree. */
+function agreedValue(attestations: Event[], policy: IndexPolicy, period: string, pqKeyOf: KeyLookup, before: number): bigint | undefined {
+  const values = [...readings(attestations, policy, period, pqKeyOf, before).values()];
+  if (values.includes(null)) return undefined;
+  const distinct = new Set(values);
+  if (distinct.size !== 1 || values.length < policy.threshold) return undefined;
+  return values[0] ?? undefined;
+}
+
+/**
+ * The most an index may move per month, either way: 3%. CPI-U normally moves well under 1% a month; BLS called
+ * October 2008's 1.0% fall (seasonally adjusted) the largest one-month decrease since 1947. A bigger move is a
+ * publisher's mistake or a stolen key, and would change every indexed price at once.
+ */
+export const MAX_MONTHLY_CHANGE_BPS = 300n;
+
+const monthNumber = (period: string) => Number(period.slice(0, 4)) * 12 + Number(period.slice(5, 7));
+
+/** Why `value` for `period` can't follow `prevValue` for `prevPeriod`, or undefined if the move is plausible. */
+export function indexChangeProblem(prevPeriod: string, prevValue: bigint, period: string, value: bigint): string | undefined {
+  const months = BigInt(monthNumber(period) - monthNumber(prevPeriod));
+  if (months <= 0n) return `${period} doesn’t come after ${prevPeriod}`;
+  const change = value > prevValue ? value - prevValue : prevValue - value;
+  if (change * 10_000n > prevValue * MAX_MONTHLY_CHANGE_BPS * months) return `${period} moves more than 3% a month from ${prevPeriod}`;
+}
+
+/**
+ * The index values that count, by period, oldest first: agreed by enough trusted publishers in attestations published
+ * no later than `before`, for a month no later than `before`'s (when given), and within `MAX_MONTHLY_CHANGE_BPS` of the
+ * previous value that counts.
+ */
+export function resolvedValues(attestations: Event[], policy: IndexPolicy, pqKeyOf: KeyLookup, before = Number.MAX_SAFE_INTEGER): Map<string, bigint> {
+  const lastMonth = before < Number.MAX_SAFE_INTEGER ? new Date(before * 1000).toISOString().slice(0, 7) : undefined;
+  const periods = new Set<string>();
+  for (const ev of attestations) {
+    const period = tagValue(ev, 'period');
+    if (ev.kind === KIND.indexValue && policy.publishers.includes(ev.pubkey) && period && isPeriod(period) && (!lastMonth || period <= lastMonth)) periods.add(period);
+  }
+  const values = new Map<string, bigint>();
+  let prev: [string, bigint] | undefined;
+  for (const period of [...periods].sort()) {
+    const value = agreedValue(attestations, policy, period, pqKeyOf, before);
+    if (value === undefined || (prev && indexChangeProblem(prev[0], prev[1], period, value))) continue;
+    values.set(period, value);
+    prev = [period, value];
+  }
+  return values;
+}
+
+/** The value that counts for `period` (`resolvedValues`), or undefined. */
 export function resolveIndexValue(
   attestations: Event[],
   policy: IndexPolicy,
@@ -112,11 +161,7 @@ export function resolveIndexValue(
   pqKeyOf: KeyLookup,
   before = Number.MAX_SAFE_INTEGER,
 ): bigint | undefined {
-  const values = [...readings(attestations, policy, period, pqKeyOf, before).values()];
-  if (values.includes(null)) return undefined;
-  const distinct = new Set(values);
-  if (distinct.size !== 1 || values.length < policy.threshold) return undefined;
-  return values[0] ?? undefined;
+  return resolvedValues(attestations, policy, pqKeyOf, before).get(period);
 }
 
 /** Resolved periods, newest first, counting only attestations published no later than `before`. */
@@ -126,13 +171,5 @@ export function resolvedPeriods(
   pqKeyOf: KeyLookup,
   before = Number.MAX_SAFE_INTEGER,
 ): string[] {
-  const periods = new Set<string>();
-  for (const ev of attestations) {
-    const period = tagValue(ev, 'period');
-    if (ev.kind === KIND.indexValue && period && isPeriod(period)) periods.add(period);
-  }
-  return [...periods]
-    .filter((p) => resolveIndexValue(attestations, policy, p, pqKeyOf, before) !== undefined)
-    .sort()
-    .reverse();
+  return [...resolvedValues(attestations, policy, pqKeyOf, before).keys()].reverse();
 }
