@@ -133,6 +133,26 @@ test('the advertiser cannot change the terms after acceptance', () => {
   assert.deepEqual(checkDeal({ ...d, offer: original }, { pqKeyOf }).problems, []);
 });
 
+test('an acceptance yields its embedded offer only when its offer marker names exactly that event', () => {
+  const d = deal();
+  const embedded = JSON.parse(d.acceptance.content) as Event;
+  const unmarked = d.acceptance.tags.filter((t) => !(t[0] === 'e' && t[3] === 'offer'));
+  const served = (content: string, tags = d.acceptance.tags): Event => ({ ...d.acceptance, content, tags });
+  assert.equal(acceptedOffer(d.acceptance)!.id, d.offer.id);
+  assert.equal(acceptedOffer(served('{}', unmarked)), undefined, '{} and no marker');
+  assert.equal(acceptedOffer(served('{}')), undefined, '{}');
+  assert.equal(acceptedOffer(served(d.acceptance.content, unmarked)), undefined, 'no marker');
+  assert.equal(acceptedOffer(served('null')), undefined, 'null');
+  assert.equal(acceptedOffer(served('not json')), undefined, 'not JSON');
+  for (const [why, bad] of [
+    ['a tag value that is not a string', { ...embedded, tags: [...embedded.tags, ['a', 7]] }],
+    ['tags that are not arrays', { ...embedded, tags: 'd' }],
+    ['a pubkey that is not hex', { ...embedded, pubkey: 'advertiser' }],
+    ['no kind', { ...embedded, kind: undefined }],
+    ['changed terms under the same id', { ...embedded, content: 'Different terms' }],
+  ] as const) assert.equal(acceptedOffer(served(JSON.stringify(bad))), undefined, why);
+});
+
 test('a sponsored post must disclose the ad', () => {
   const d = deal({ postText: 'Loving these trail shoes' });
   assert.match(d.delivery.content, /#ad$/, 'disclosure is appended automatically');

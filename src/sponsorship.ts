@@ -6,7 +6,7 @@
  * The offer, acceptance and receipt carry hybrid post-quantum signatures. The sponsored post is an ordinary note, so
  * every Nostr client shows it; its own post-quantum signature is optional but checked when present.
  */
-import { finalizeEvent, verifyEvent, type Event } from 'nostr-tools/pure';
+import { finalizeEvent, getEventHash, validateEvent, verifyEvent, type Event } from 'nostr-tools/pure';
 import { KIND } from './kinds.ts';
 import { signHybrid, verifyHybrid, verifyPq, type KeyLookup, type PqKeys } from './pq.ts';
 import {
@@ -150,11 +150,18 @@ export function createAcceptance(nostrKey: Uint8Array, pq: PqKeys, offer: Offer,
   return signHybrid({ kind: KIND.acceptance, created_at, content, tags }, nostrKey, pq);
 }
 
-/** The offer version embedded in an acceptance, if it is the one the acceptance names. Its signatures are unchecked. */
+/**
+ * The offer version embedded in an acceptance: a well-formed event (string tag values, a hex pubkey) whose hash is the
+ * id the acceptance's `offer` marker names, so it is exactly that version. Relays serve acceptances from anyone, so
+ * anything else, or no marker, gives undefined. Its signatures are not checked here: checkDeal checks the advertiser's
+ * before anything is paid or played, and this runs while screens render, over hundreds of acceptances.
+ */
 export function acceptedOffer(acc: Event): Event | undefined {
+  const marker = markedEvent(acc, 'offer');
+  if (!marker) return undefined;
   try {
     const ev = JSON.parse(acc.content) as Event;
-    return ev?.id === markedEvent(acc, 'offer') ? ev : undefined;
+    return validateEvent(ev) && typeof ev.sig === 'string' && ev.id === marker && getEventHash(ev) === marker ? ev : undefined;
   } catch {
     return undefined;
   }
