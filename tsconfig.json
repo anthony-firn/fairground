@@ -22,6 +22,7 @@
     "src",
     "test",
     "gateway",
+    "tools/check-built-csp.ts",
     "tools/local-pilot.ts",
     "tools/opt-in-development-wallet.ts",
     "tools/settle-development-fund.ts"

@@ -278,6 +278,7 @@ npm test                  # protocol core: 155 unit tests
 npm run typecheck
 npm run app:dev           # the app on http://localhost:5173
 npm run app:build         # static build in app/dist
+node tools/check-built-csp.ts  # after a build: each page carries exactly its Content-Security-Policy
 node tools/dev-relay.ts   # an empty local relay; open the app with ?relay=ws://localhost:7777
 node e2e/smoke.ts         # end-to-end test of the built app in Chrome, against labelled test fixtures and a relay that refuses
 node e2e/market.ts        # two people: comments, safety, buying, requests, offers and orders
