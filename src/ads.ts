@@ -194,6 +194,7 @@ export interface PlacementInput {
   spots: Spot[];
   /** The disclosure shown while it plays, e.g. "Sponsored by Acme". */
   label: string;
+  /** The sponsor's page, behind the player's "Visit sponsor" button: read back only when it is an https: URL. */
   link?: string;
   code?: string;
   /** The words of the read, for the advertiser's approval and for transparency. */
@@ -270,7 +271,7 @@ export function parsePlacement(ev: Event): Placement | undefined {
     video: values(ev, 'scope').includes('video'),
     spots,
     label,
-    link: tagValue(ev, 'r'),
+    link: tagValue(ev, 'r')?.startsWith('https://') ? tagValue(ev, 'r') : undefined,
     code: tagValue(ev, 'code'),
     script: ev.content || undefined,
   };

@@ -217,6 +217,15 @@ test('once the advertiser has paid, a second acceptance from the creator can not
 
 const media = { creator: creator.pubkey, kind: 'audio' as const, show: showAddr, duration: 10, marks: [{ at: 5, byteOffset: MID }] };
 
+test("the player's sponsor link is only ever an https: page", () => {
+  const { acceptance } = deal();
+  const link = (url: string) => parsePlacement(fromRelay(placementFor(acceptance, { link: url })))!.link;
+  assert.equal(link('https://shop.test/acme?utm_source=fairground'), 'https://shop.test/acme?utm_source=fairground');
+  for (const url of ['javascript:alert(1)', 'data:text/html,<p>hi</p>', 'intent://scan/#Intent;scheme=zxing;end', 'file:///etc/hosts', 'http://shop.test/acme']) {
+    assert.equal(link(url), undefined, url);
+  }
+});
+
 test('breaks: dates, approval of the exact read, scope and pod size', () => {
   const { acceptance } = deal();
   const p = parsePlacement(fromRelay(placementFor(acceptance)))!;
