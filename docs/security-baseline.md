@@ -153,6 +153,20 @@ Known limits found in review and not fixed:
   sign-in on a new device would open as if it were the account, or one that hides the real vault. Signed-in devices
   notice the changed vault and stop backing up. Keep the password strong even with a passkey.
 
+## December 25, 2026 audit fixes
+
+- Every built page carries its own Content-Security-Policy (`app/csp.ts`, put in by `app/vite.config.ts`), so the iOS
+  and Android apps, which get no HTTP headers, now have one: scripts only from the app (and WebAssembly on the app
+  page), no inline script or eval, connections only over HTTPS and secure WebSockets plus a local Ollama and
+  WebSockets on the same device, and Trusted Types required. The one script the app starts from code, the model's
+  worker, goes through the one policy allowed, `fairground-worker` (`app/src/lib/trustedTypes.ts`), which accepts only
+  the app's own origin. On the website the site's header applies as well, so Trusted Types are now enforced there too.
+  The `/leaf/` page, which receives account keys, allows no Trusted Types policy and connects only to algod. The
+  build refuses a page without a policy or with an inline script.
+  Not covered: the app page still connects to any HTTPS or secure WebSocket host, which reader-chosen relays, media
+  and Blossom servers need; it still allows inline styles; and inside the apps the model's worker runs without a
+  policy (on the website the site's header covers it).
+
 ## Direction for later work
 
 Prefer small, independently testable Rust modules with narrow interfaces over a

@@ -1,10 +1,17 @@
 /**
  * The app's one Trusted Types policy (`app/src/lib/trustedTypes.ts`): it vouches for the model's worker and for no other
  * script URL, on the website and inside the iOS app, and the model (`app/src/lib/model.ts`) starts its worker with it.
+ * Then the Content-Security-Policy of each built page (`app/csp.ts`): what it lets the app and `/leaf/` reach.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { withPolicy } from '../app/csp.ts';
+import { DEFAULT_GATEWAY, DEFAULT_RELAYS } from '../src/defaults.ts';
+import { DEFAULT_INDEXER } from '../src/rails/algorand.ts';
+import { ROUTER_API } from '../src/swap.ts';
+import { DEFAULT_ALGOD } from '../src/walletkey.ts';
 
 const at = (url: string) => Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL(url) });
 at('https://www.evolvetech.dev/play/fairground/');
@@ -97,4 +104,63 @@ test('a browser without Trusted Types gets the same check', () => {
   } finally {
     Object.defineProperty(globalThis, 'trustedTypes', tt);
   }
+});
+
+// The built pages' Content-Security-Policy (app/csp.ts), as vite.config.ts puts it into each page.
+const page = (name: string) => withPolicy(readFileSync(new URL(`../app/${name}`, import.meta.url), 'utf8'), `/${name}`);
+function policyOf(html: string): Map<string, string[]> {
+  const metas = [...html.matchAll(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/g)];
+  assert.equal(metas.length, 1, 'one policy');
+  return new Map(metas[0][1].split(';').map((d) => d.trim().split(/\s+/)).map(([name, ...sources]) => [name, sources]));
+}
+
+/** Whether `directive` (or default-src) lets a page on `self` reach `url`: the scheme, host, port and 'self' sources used. */
+function allows(policy: Map<string, string[]>, directive: string, url: string, self = 'https://www.evolvetech.dev'): boolean {
+  const u = new URL(url);
+  return (policy.get(directive) ?? policy.get('default-src') ?? []).some((source) => {
+    if (source === "'self'") return `${u.protocol}//${u.host}` === self;
+    if (/^[a-z][a-z0-9+.-]*:$/.test(source)) return u.protocol === source;
+    const host = source.match(/^([a-z]+:)\/\/([^/:]+)(?::(\d+|\*))?$/);
+    return !!host && u.protocol === host[1] && u.hostname === host[2] && (host[3] === '*' || u.port === (host[3] ?? ''));
+  });
+}
+
+const app = policyOf(page('index.html'));
+const leaf = policyOf(page('leaf/index.html'));
+
+test('both built pages carry a policy before anything loads: no inline or eval script, Trusted Types required', () => {
+  for (const name of ['index.html', 'leaf/index.html']) {
+    const html = page(name);
+    assert.ok(html.indexOf('Content-Security-Policy') < Math.min(html.indexOf('<script'), html.indexOf('<link') >>> 0), `${name}: before its scripts`);
+    const policy = policyOf(html);
+    for (const bad of ["'unsafe-inline'", "'unsafe-eval'", 'data:', 'blob:', 'https:', '*']) assert.ok(!policy.get('script-src')!.includes(bad), `${name}: script-src ${bad}`);
+    assert.deepEqual(policy.get('require-trusted-types-for'), ["'script'"], name);
+    assert.ok(policy.get('base-uri') && policy.get('form-action'), name);
+    for (const headerOnly of ['frame-ancestors', 'report-uri', 'sandbox']) assert.ok(!policy.has(headerOnly), `${name}: ${headerOnly} is ignored in a <meta>`);
+  }
+  assert.deepEqual(app.get('trusted-types'), [WORKER_POLICY], "the app: only the worker's policy");
+  assert.deepEqual(leaf.get('trusted-types'), ["'none'"], '/leaf/: no policy at all');
+  assert.deepEqual(leaf.get('script-src'), ["'self'"], '/leaf/ runs no WebAssembly');
+  assert.throws(() => withPolicy('<head><meta charset="utf-8"><script>1</script></head>', '/index.html'), /inline script/);
+  assert.throws(() => withPolicy('<head><meta charset="utf-8"></head>', '/other.html'), /no Content-Security-Policy/);
+});
+
+test('the app reaches what it uses, and not the local network', async () => {
+  const { DEFAULT_MEDIA_SERVERS }: { DEFAULT_MEDIA_SERVERS: string[] } = await import(new URL('../app/src/lib/upload.ts', import.meta.url).href);
+  const uses = [...DEFAULT_RELAYS, DEFAULT_GATEWAY, DEFAULT_ALGOD, DEFAULT_INDEXER, ROUTER_API, ...DEFAULT_MEDIA_SERVERS,
+    'http://localhost:11434/api/embed', 'ws://localhost:7791', 'wss://relay.someone-picked.example'];
+  for (const url of uses) assert.ok(allows(app, 'connect-src', url), url);
+  for (const url of ['ws://192.168.1.20:7777', 'http://10.0.0.1/admin', 'ws://relay.example.com', 'http://localhost:8080']) assert.ok(!allows(app, 'connect-src', url), url);
+  for (const url of ['https://cdn.example/a.jpg', 'data:image/svg+xml,<svg/>', 'blob:https://www.evolvetech.dev/1']) assert.ok(allows(app, 'img-src', url), url);
+  for (const url of ['https://cdn.example/a.m3u8', 'blob:https://www.evolvetech.dev/1']) assert.ok(allows(app, 'media-src', url), url);
+  assert.ok(allows(app, 'worker-src', 'https://www.evolvetech.dev/play/fairground/assets/embed.worker-B1x2.js'));
+  assert.ok(!allows(app, 'worker-src', 'blob:https://www.evolvetech.dev/1'), 'no worker from a blob');
+  assert.ok(allows(app, 'script-src', 'https://www.evolvetech.dev/play/fairground/assets/index-B1x2.js'));
+  assert.ok(allows(app, 'script-src', 'capacitor://localhost/assets/index-B1x2.js', 'capacitor://localhost'), 'inside the iOS app');
+});
+
+test('/leaf/ reaches only algod', () => {
+  assert.ok(allows(leaf, 'connect-src', `${DEFAULT_ALGOD}/v2/accounts/X`));
+  for (const url of [...DEFAULT_RELAYS, DEFAULT_GATEWAY, DEFAULT_INDEXER, 'https://evil.example/']) assert.ok(!allows(leaf, 'connect-src', url), url);
+  for (const directive of ['img-src', 'media-src', 'worker-src', 'frame-src', 'object-src']) assert.ok(!allows(leaf, directive, 'https://evil.example/x'), directive);
 });

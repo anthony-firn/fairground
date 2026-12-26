@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
+import { withPolicy } from './csp.ts';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,10 +53,19 @@ function leafReleaseCheck(): Plugin {
   };
 }
 
+/** Puts each page's Content-Security-Policy (csp.ts) into the built page, and refuses a page without one. */
+function contentSecurityPolicy(): Plugin {
+  return {
+    name: 'fairground-csp',
+    apply: 'build',
+    transformIndexHtml: { order: 'post', handler: (html, ctx) => withPolicy(html, ctx.path) },
+  };
+}
+
 export default defineConfig({
   // Relative paths, so the same build works under /play/fairground/ and inside the iOS and Android apps.
   base: './',
-  plugins: [react(), onnxRuntime(), leafReleaseCheck()],
+  plugins: [react(), onnxRuntime(), leafReleaseCheck(), contentSecurityPolicy()],
   resolve: {
     alias: [
       { find: '@core', replacement: path.join(root, '../src') },
