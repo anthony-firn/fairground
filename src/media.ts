@@ -4,7 +4,7 @@
  * that is how most people share media on Nostr.
  */
 import { finalizeEvent, type Event } from 'nostr-tools/pure';
-import { now, tag, tagValue } from './tags.ts';
+import { isHttpsUrl, now, tag, tagValue } from './tags.ts';
 
 export type MediaKind = 'post' | 'photo' | 'video' | 'short' | 'audio';
 
@@ -40,6 +40,7 @@ export const HLS = /\.m3u8(\?\S*)?$/i;
 export function parseImeta(t: string[]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const entry of t.slice(1)) {
+    if (typeof entry !== 'string') continue;
     const i = entry.indexOf(' ');
     if (i < 1) continue;
     (out[entry.slice(0, i)] ??= []).push(entry.slice(i + 1));
@@ -47,7 +48,7 @@ export function parseImeta(t: string[]): Record<string, string[]> {
   return out;
 }
 
-const httpsOnly = (u?: string) => (u && u.startsWith('https://') ? u : undefined);
+const httpsOnly = (u?: string) => (isHttpsUrl(u) ? u : undefined);
 const dims = (d?: string) => {
   const m = /^(\d+)x(\d+)$/.exec(d ?? '');
   return m ? { width: Number(m[1]), height: Number(m[2]) } : {};
@@ -81,7 +82,8 @@ export function toMedia(ev: Event): MediaItem | undefined {
     if (!httpsOnly(url)) return undefined;
     const image = httpsOnly(tagValue(ev, 'image'));
     const duration = Number(tagValue(ev, 'duration')) || undefined;
-    return { event: ev, kind: 'audio', title, description: ev.content || tagValue(ev, 'description') || '', images: image ? [image] : [], audio: { url: url!, type, ...(duration ? { duration } : {}), ...(tagValue(ev, 'hls')?.startsWith('https://') ? { hls: tagValue(ev, 'hls') } : {}) } };
+    const hls = httpsOnly(tagValue(ev, 'hls'));
+    return { event: ev, kind: 'audio', title, description: ev.content || tagValue(ev, 'description') || '', images: image ? [image] : [], audio: { url: url!, type, ...(duration ? { duration } : {}), ...(hls ? { hls } : {}) } };
   }
   if (ev.kind === 1) {
     const urls = ev.content.match(URL_RE) ?? [];

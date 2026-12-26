@@ -138,7 +138,7 @@ export function parseListing(ev: Event, pqKeyOf: KeyLookup = () => undefined): L
     geohash: geohashes.sort((a, b) => b.length - a.length)[0],
     payTo: payableAddress(rail, address) ? { rail, address } : undefined,
     fulfillment: (tag(ev, 'fulfillment')?.slice(1) ?? []) as Fulfillment[],
-    store: ev.tags.find((t) => t[0] === 'a' && t[1]?.startsWith(`${KIND.store}:`))?.[1],
+    store: ev.tags.find((t) => t[0] === 'a' && typeof t[1] === 'string' && t[1].startsWith(`${KIND.store}:`))?.[1],
     status: tagValue(ev, 'status') === 'sold' ? 'sold' : 'active',
     pqVerified: !!key && verifyHybrid(ev, key),
   };

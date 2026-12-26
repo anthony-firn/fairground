@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, type Event } from 'nostr-tools/pure';
 import { assess, isChildAbuse, isIllegal, readerScripts, repeats, scriptOf } from '../src/safety.ts';
 
 const key = generateSecretKey();
@@ -72,4 +72,11 @@ test('photos, videos and episodes are judged by their titles and alt text too', 
   const alt = finalizeEvent({ kind: 20, created_at: 1, content: '', tags: [['title', 'Set'], ['imeta', 'url https://x.example/a.jpg', 'alt nsfw shoot']] }, key);
   assert.deepEqual(assess(alt), { block: false, hide: 'sexual' });
   assert.equal(repeats([video('Clip', '', 'https://x.example/1.mp4'), video('Clip', '', 'https://x.example/2.mp4')]).size, 0, 'different videos with one title are not repeats');
+});
+
+test('imeta entries that are not strings are skipped, not thrown on', () => {
+  const served = (url: string) => ({ ...finalizeEvent({ kind: 20, created_at: 1, content: '', tags: [] }, key),
+    tags: [['title', 'Set'], ['imeta', 7, { url: 'x' }, `url ${url}`, 'alt nsfw shoot']] }) as Event;
+  assert.deepEqual(assess(served('https://x.example/a.jpg')), { block: false, hide: 'sexual' }, 'the string entries still count');
+  assert.equal(repeats([served('https://x.example/a.jpg'), served('https://x.example/b.jpg')]).size, 0, 'its media URL is still read');
 });

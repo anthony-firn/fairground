@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, type Event } from 'nostr-tools/pure';
 import { detectLanguage, readerLanguages } from '../src/language.ts';
 import { createEpisode, createPhotoPost, createVideo, formatDuration, parseImeta, toMedia } from '../src/media.ts';
 
@@ -71,4 +71,15 @@ test('HLS streams are recognised, with a plain file preferred for thumbnails whe
   assert.equal(v.url, 'https://x.example/v.mp4');
   assert.equal(v.hls, 'https://x.example/v.m3u8');
   assert.equal(v.poster, 'https://x.example/p.jpg');
+});
+
+test('tag values that are not strings are skipped, not thrown on', () => {
+  const served = (kind: number, tags: unknown[][]) => ({ ...finalizeEvent({ kind, created_at: 1, content: '', tags: [] }, key), tags }) as Event;
+  assert.equal(toMedia(served(21, [['imeta', 7, 'url https://x.example/v.mp4', 'm video/mp4']]))?.video?.url, 'https://x.example/v.mp4');
+  assert.equal(toMedia(served(20, [['imeta', { url: 'https://x.example/a.jpg' }]])), undefined);
+  const episode = toMedia(served(54, [['title', 'Ep'], ['audio', 'https://x.example/e.mp3', 'audio/mpeg'], ['hls', 42], ['image', {}]]))!;
+  assert.equal(episode.audio?.url, 'https://x.example/e.mp3');
+  assert.equal(episode.audio?.hls, undefined);
+  assert.deepEqual(episode.images, []);
+  assert.equal(toMedia(served(54, [['audio', 9, 'audio/mpeg']])), undefined);
 });

@@ -16,7 +16,7 @@ import { KIND } from './kinds.ts';
 import { signHybrid, verifyHybrid, verifyPq, type KeyLookup, type PqKeys } from './pq.ts';
 import { acceptedOffer, checkDeal, parseOffer, type Offer } from './sponsorship.ts';
 import type { BreakMark } from './podcast.ts';
-import { markedEvent, now, tag, tagValue } from './tags.ts';
+import { isHttpsUrl, markedEvent, now, tag, tagValue } from './tags.ts';
 
 export type Slot = 'pre' | 'mid' | 'post';
 export const SLOTS: Slot[] = ['pre', 'mid', 'post'];
@@ -231,18 +231,6 @@ export const placementAddress = (creator: string, acceptanceId: string) => `${KI
 const spotTag = (s: Spot) => ['spot', s.url, s.type, s.duration ? s.duration.toFixed(3) : '',
   ...(s.mp3 ? [String(s.mp3.version), String(s.mp3.sampleRate), String(s.mp3.channels), String(s.mp3.audioStart), String(s.mp3.audioEnd)] : [])];
 
-/**
- * An https: URL that parses, with a host: the only kind a read's recording or sponsor link may be; a tag from a relay may
- * hold anything. Parsed with new URL rather than URL.canParse, which the iOS 15 and 16 web views the app supports lack.
- */
-export const isHttpsUrl = (v: unknown): v is string => {
-  if (typeof v !== 'string' || !v.startsWith('https://')) return false;
-  try {
-    return new URL(v).host !== '';
-  } catch {
-    return false;
-  }
-};
 /** Why a landing page or sponsor link that is not https: is refused when it is written. */
 export const HTTPS_LINK = 'must be a complete https:// address, the only links Fairground shows';
 

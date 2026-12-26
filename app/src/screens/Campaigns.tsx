@@ -13,7 +13,6 @@ import {
   createApproval,
   createCampaign,
   HTTPS_LINK,
-  isHttpsUrl,
   offersSentMessage,
   parseCampaign,
   planBudget,
@@ -34,7 +33,7 @@ import { formatUsd, parseUsd } from '@core/pricing.ts';
 import { RAIL } from '@core/rails/algorand.ts';
 import type { KeyLookup } from '@core/pq.ts';
 import { acceptedOffer, createOffer, createPaymentReceipt, parseOffer, validDeal, type Offer } from '@core/sponsorship.ts';
-import { markedEvent, tag, tagValue } from '@core/tags.ts';
+import { isHttpsUrl, markedEvent, tag, tagValue } from '@core/tags.ts';
 import { DonationSheet } from '../components/DonationSheet.tsx';
 import { PayDialog } from '../components/PayDialog.tsx';
 import { Field, Name, Sheet, TopBar } from '../components/ui.tsx';

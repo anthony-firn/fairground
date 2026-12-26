@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { randomBytes } from '@noble/hashes/utils.js';
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import {
   canBuy,
   checkOrders,
@@ -124,6 +124,13 @@ test('an order is paid when transfers with its memo reach the total', async () =
 const bike = parseListing(fromRelay(createListing(seller.nostrKey, seller.pq, {
   type: 'item', title: 'Bike', description: 'Road bike', price: { amount: '500', currency: 'USD' }, images: [], categories: [], payTo, fulfillment: ['pickup'],
 })))!;
+test('an a tag whose value is not a string is skipped when finding the store, not thrown on', () => {
+  const store = `${KIND.store}:${seller.pubkey}:shop`;
+  const tags = (...extra: unknown[][]) => ({ ...bike.event, tags: [...extra, ...bike.event.tags] }) as Event;
+  assert.equal(parseListing(tags(['a', 7]))!.store, undefined);
+  assert.equal(parseListing(tags(['a', 7], ['a', store]))!.store, store);
+});
+
 /** An order for the bike, as the buyer's app sends it: with the nonce behind its number. */
 const orderFor = (over: Partial<Order> = {}, unitPrice = priceMicros(bike.price!).toString()): Order => {
   const lines = [{ listing: bike.address, title: 'Bike', quantity: 1, unitPrice }];

@@ -12,7 +12,7 @@ import { npubEncode } from 'nostr-tools/nip19';
 import { finalizeEvent, type Event } from 'nostr-tools/pure';
 import { KIND } from './kinds.ts';
 import type { Mp3Layout } from './mp3.ts';
-import { now, tag, tagValue } from './tags.ts';
+import { isHttpsUrl, now, tag, tagValue } from './tags.ts';
 
 /** Apple Podcasts categories, which Spotify and most other apps also use. */
 export const PODCAST_CATEGORIES: Record<string, string[]> = {
@@ -223,7 +223,7 @@ export function parseEpisode(ev: Event): Episode | undefined {
   const guid = tagValue(ev, 'guid');
   const title = tagValue(ev, 'title');
   const [, url, type = 'audio/mpeg'] = tag(ev, 'audio') ?? [];
-  if (ev.kind !== 54 || !show?.startsWith(`${KIND.show}:${ev.pubkey}:`) || !guid || !title || !url?.startsWith('https://')) return undefined;
+  if (ev.kind !== 54 || typeof show !== 'string' || !show.startsWith(`${KIND.show}:${ev.pubkey}:`) || !guid || !title || !isHttpsUrl(url)) return undefined;
   const [, transcriptUrl, transcriptType] = tag(ev, 'transcript') ?? [];
   const episodeType = tagValue(ev, 'episode_type');
   return {

@@ -18,9 +18,9 @@ import type { Event } from 'nostr-tools/pure';
 const words = (ev: Event) => [
   ev.content,
   ...ev.tags.filter((t) => ['title', 'summary', 'description', 'alt'].includes(t[0])).map((t) => t[1] ?? ''),
-  ...ev.tags.filter((t) => t[0] === 'imeta').flatMap((t) => t.filter((e) => e.startsWith('alt ')).map((e) => e.slice(4))),
+  ...ev.tags.filter((t) => t[0] === 'imeta').flatMap((t) => t.filter((e) => typeof e === 'string' && e.startsWith('alt ')).map((e) => e.slice(4))),
 ].join(' ').trim();
-const mediaUrl = (ev: Event) => ev.tags.find((t) => t[0] === 'imeta')?.find((e) => e.startsWith('url ')) ?? ev.tags.find((t) => t[0] === 'audio')?.[1] ?? '';
+const mediaUrl = (ev: Event) => ev.tags.find((t) => t[0] === 'imeta')?.find((e) => typeof e === 'string' && e.startsWith('url ')) ?? ev.tags.find((t) => t[0] === 'audio')?.[1] ?? '';
 
 const text = (ev: Event) =>
   `${words(ev)} ${ev.tags.filter((t) => t[0] === 't').map((t) => `#${t[1]}`).join(' ')}`.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');

@@ -234,6 +234,13 @@ test('a tag value that is not a string is skipped, not thrown on', () => {
 const NOT_HTTPS = ['javascript:alert(1)', 'data:text/html,<p>hi</p>', 'intent://scan/#Intent;scheme=zxing;end', 'file:///etc/hosts', 'http://shop.test/acme',
   'https://', 'https://shop test/acme'];
 
+test('an episode whose show or audio URL is not a string is skipped, not thrown on', () => {
+  const episode = fromRelay(episodeEvent);
+  assert.ok(parseEpisode(episode));
+  assert.equal(parseEpisode(served(episode, 'a', 7)), undefined);
+  assert.equal(parseEpisode(served(episode, 'audio', { url: 'https://files.test/episode.mp3' })), undefined);
+});
+
 test("the player's sponsor link is only ever an https: page", () => {
   const { acceptance } = deal();
   const placed = fromRelay(placementFor(acceptance, { link: 'https://shop.test/acme?utm_source=fairground' }));

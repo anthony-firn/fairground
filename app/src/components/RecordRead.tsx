@@ -5,10 +5,11 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Event } from 'nostr-tools/pure';
-import { createPlacement, isHttpsUrl, type Slot, type Spot } from '@core/ads.ts';
+import { createPlacement, type Slot, type Spot } from '@core/ads.ts';
 import { KIND } from '@core/kinds.ts';
 import { parseEpisode } from '@core/podcast.ts';
 import type { Offer } from '@core/sponsorship.ts';
+import { isHttpsUrl } from '@core/tags.ts';
 import { useApp } from '../context.ts';
 import { DEFAULT_TARGET, mediaDuration, startRecording, toMp3, withExtension, type Mp3Target } from '../lib/audio.ts';
 import { nowSeconds } from '../lib/format.ts';
