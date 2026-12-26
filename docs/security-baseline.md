@@ -163,10 +163,18 @@ Known limits found in review and not fixed:
   the worker's built URL, not the rest of the origin, which on the website also serves other apps. On the website the
   site's header applies as well, so Trusted Types are now enforced there too.
   The `/leaf/` page, which receives account keys, allows no Trusted Types policy and connects only to algod. The
-  build refuses a page without a policy, with an inline script, or with an inline `<style>` its policy blocks.
+  build refuses a page without a policy, with an inline script, or with an inline `<style>` its policy blocks, and CI
+  checks that each built page carries exactly its policy (`tools/check-built-csp.ts`).
   Not covered: the app page still connects to any HTTPS or secure WebSocket host, which reader-chosen relays, media
-  and Blossom servers need; it still allows inline styles; and inside the apps the model's worker runs without a
-  policy (on the website the site's header covers it).
+  and Blossom servers need, and it still allows inline styles. A policy in a `<meta>` tag also does less than a
+  header: browsers ignore `frame-ancestors`, `sandbox` and reporting there, so it can't stop the pages being framed or
+  report violations; on the website only the site's header can. And a worker takes its policy from its own response,
+  not from the page, so inside the apps the model's worker runs without one (on the website the site's header covers
+  it).
+- Sponsor links are `https:` only (audit F-I3). Players ignore a placement's `r` that is not an `https:` URL
+  (`parsePlacement` in `src/ads.ts`); `createCampaign`, `trackedUrl` and `createPlacement` refuse one, and the campaign
+  form says so before saving. A read recorded for an offer made before this drops such a link rather than failing.
+  Placement tag values that are not strings are skipped, not thrown on.
 
 ## Direction for later work
 
