@@ -52,5 +52,9 @@ export function withPolicy(html: string, path: string): string {
   if (!html.includes(CHARSET)) throw new Error(`${path} has no ${CHARSET} to put its Content-Security-Policy after`);
   const inline = html.match(/<script\b(?![^>]*\ssrc=)[^>]*>/i);
   if (inline) throw new Error(`${path} has an inline script, which its Content-Security-Policy blocks: ${inline[0]}`);
+  // A <style> element falls under style-src-elem, else style-src, else default-src.
+  const styles = ['style-src-elem', 'style-src', 'default-src'].map((name) => policy.find((d) => d.startsWith(`${name} `))).find(Boolean);
+  const style = !styles?.split(' ').includes("'unsafe-inline'") && html.match(/<style\b[^>]*>/i);
+  if (style) throw new Error(`${path} has an inline style, which its Content-Security-Policy blocks: ${style[0]}`);
   return html.replace(CHARSET, `${CHARSET}\n  <meta http-equiv="Content-Security-Policy" content="${policy.join('; ')}">`);
 }

@@ -163,7 +163,7 @@ Known limits found in review and not fixed:
   the worker's built URL, not the rest of the origin, which on the website also serves other apps. On the website the
   site's header applies as well, so Trusted Types are now enforced there too.
   The `/leaf/` page, which receives account keys, allows no Trusted Types policy and connects only to algod. The
-  build refuses a page without a policy or with an inline script.
+  build refuses a page without a policy, with an inline script, or with an inline `<style>` its policy blocks.
   Not covered: the app page still connects to any HTTPS or secure WebSocket host, which reader-chosen relays, media
   and Blossom servers need; it still allows inline styles; and inside the apps the model's worker runs without a
   policy (on the website the site's header covers it).

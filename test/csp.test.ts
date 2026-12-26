@@ -139,6 +139,12 @@ test('both built pages carry a policy before anything loads: no inline or eval s
   assert.throws(() => withPolicy('<head><meta charset="utf-8"></head>', '/other.html'), /no Content-Security-Policy/);
 });
 
+test('the build refuses an inline <style> in a page whose policy blocks inline styles', () => {
+  const styled = '<head><meta charset="utf-8"><style>h1 { color: red }</style></head>';
+  assert.throws(() => withPolicy(styled, '/leaf/index.html'), /inline style/);
+  assert.match(withPolicy(styled, '/index.html'), /<style>/, "the app page's policy allows inline styles");
+});
+
 test('the app reaches what it uses, and not the local network', async () => {
   const { DEFAULT_MEDIA_SERVERS }: { DEFAULT_MEDIA_SERVERS: string[] } = await import(new URL('../app/src/lib/upload.ts', import.meta.url).href);
   const uses = [...DEFAULT_RELAYS, DEFAULT_GATEWAY, DEFAULT_ALGOD, DEFAULT_INDEXER, ROUTER_API, ...DEFAULT_MEDIA_SERVERS,
