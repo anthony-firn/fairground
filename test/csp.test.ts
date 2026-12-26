@@ -71,6 +71,9 @@ const NOT_THE_WORKER = [
   'https://www.evolvetech.dev/mail/assets/index-B1x2.js',
   'https://www.evolvetech.dev/play/fairground/assets/main-B1x2.js',
   '/src/lib/embed.worker.ts?worker_file&type=module',
+  // The worker's own URL with anything added.
+  `${WORKER}?x`,
+  `${WORKER}#x`,
 ];
 
 test('the one Trusted Types policy vouches for the model worker and no other script URL, even from the same origin', () => {
