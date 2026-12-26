@@ -171,10 +171,15 @@ Known limits found in review and not fixed:
   report violations; on the website only the site's header can. And a worker takes its policy from its own response,
   not from the page, so inside the apps the model's worker runs without one (on the website the site's header covers
   it).
-- Sponsor links are `https:` only (audit F-I3). Players ignore a placement's `r` that is not an `https:` URL
-  (`parsePlacement` in `src/ads.ts`); `createCampaign`, `trackedUrl` and `createPlacement` refuse one, and the campaign
-  form says so before saving. A read recorded for an offer made before this drops such a link rather than failing.
-  Placement tag values that are not strings are skipped, not thrown on.
+- Sponsor links are complete `https:` URLs only (one that parses, with a host: `isHttpsUrl` in `src/tags.ts`). Players
+  ignore a placement's `r` that is not one (`parsePlacement` in `src/ads.ts`); `createCampaign`, `trackedUrl` and
+  `createPlacement` refuse one, and the campaign form says so before saving. A campaign saved earlier with another
+  link sends no offers and says so once; a read recorded for an offer made earlier drops such a link rather than
+  failing.
+- These tag values from relays are checked to be strings before use, so a value of another type is skipped, not
+  thrown on: a placement's `r` and each spot's URL and type; `imeta` entries; an episode's show address and audio
+  URL; an audio post's `hls` and image; a listing's store (`a`) tag. An acceptance's embedded offer counts only when
+  it is a well-formed event whose hash is the id its `offer` marker names (`acceptedOffer` in `src/sponsorship.ts`).
 
 ## Direction for later work
 
