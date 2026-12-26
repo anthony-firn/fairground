@@ -4,12 +4,14 @@ import { test } from 'node:test';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { npubEncode } from 'nostr-tools/nip19';
 import { randomBytes } from '@noble/hashes/utils.js';
-import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import {
   breaksFor,
+  campaignOffersProblem,
   createApproval,
   createCampaign,
   createPlacement,
+  offersSentMessage,
   parseCampaign,
   parsePlacement,
   planBudget,
@@ -31,6 +33,7 @@ import {
   podcastGuid,
   renderRss,
 } from '../src/podcast.ts';
+import { KIND } from '../src/kinds.ts';
 import { keyLookup } from '../src/pq.ts';
 import { FIXED_INDEX, parseUsd } from '../src/pricing.ts';
 import { encodeAddress, RAIL } from '../src/rails/algorand.ts';
@@ -249,6 +252,21 @@ test('a landing page or sponsor link that is not https: is refused when written'
     assert.throws(() => trackedUrl(url, 'fall', creator.pubkey), /must start with https:\/\//, url);
     assert.throws(() => placementFor(acceptance, { link: url }), /must start with https:\/\//, url);
   }
+});
+
+test('a campaign saved with a non-https landing page sends no offers, and says why once', () => {
+  // Saved before landing pages had to be https:, as relays may still hold it.
+  const old = parseCampaign(finalizeEvent({ kind: KIND.campaign, created_at: T0, content: '', tags: [
+    ['d', 'old'], ['title', 'Old launch'], ['flight', String(T0), String(T0 + 28 * DAY)], ['r', 'http://shop.test/shoe'],
+  ] }, brand.nostrKey))!;
+  assert.equal(old.url, 'http://shop.test/shoe');
+  assert.match(campaignOffersProblem(old) ?? '', /^Nothing was sent: .* Make a new campaign with an https:\/\/ page/);
+  assert.equal(campaignOffersProblem({ url: 'https://shop.test/shoe' }), undefined);
+  assert.equal(campaignOffersProblem({ url: undefined }), undefined);
+  assert.equal(offersSentMessage(2, 0), 'Sent 2 offers. Creators see them in Find sponsors.');
+  assert.equal(offersSentMessage(1, 1, 'relay said no'), 'Sent 1 offer. Creators see them in Find sponsors. 1 failed: relay said no');
+  assert.equal(offersSentMessage(0, 2, 'relay said no'), 'No offers were sent: relay said no');
+  assert.doesNotMatch(offersSentMessage(0, 0), /Creators see them/);
 });
 
 test('breaks: dates, approval of the exact read, scope and pod size', () => {

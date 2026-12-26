@@ -163,6 +163,20 @@ export function trackedUrl(url: string, campaign: string, creator: string): stri
 }
 
 /**
+ * Why no offers can be made from a campaign, if none can: one saved before landing pages had to be https: would have
+ * every tracked link refused (trackedUrl), so it is refused once, before any offer is tried.
+ */
+export function campaignOffersProblem(c: Pick<Campaign, 'url'>): string | undefined {
+  if (c.url && !isHttpsUrl(c.url)) return `Nothing was sent: the landing page of this campaign ${HTTPS_LINK}. Make a new campaign with an https:// page to send offers.`;
+}
+
+/** What to tell the advertiser after sending offers; never that creators can see them when none went out. */
+export function offersSentMessage(sent: number, failed: number, failure = ''): string {
+  if (!sent) return failure ? `No offers were sent: ${failure}` : 'No offers were sent.';
+  return `Sent ${sent} offer${sent === 1 ? '' : 's'}. Creators see them in Find sponsors.${failed ? ` ${failed} failed: ${failure}` : ''}`;
+}
+
+/**
  * How many listens a budget buys at a price per thousand, and how to spread it. Podcast tests work best across several
  * shows with several insertions each, rather than one big buy.
  */

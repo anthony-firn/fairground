@@ -8,11 +8,13 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Event } from 'nostr-tools/pure';
 import {
   BRAND_SAFETY,
+  campaignOffersProblem,
   CPM_GUIDE,
   createApproval,
   createCampaign,
   HTTPS_LINK,
   isHttpsUrl,
+  offersSentMessage,
   parseCampaign,
   planBudget,
   promoCodeFor,
@@ -234,7 +236,7 @@ function briefFor(c: Campaign): string {
 }
 
 /** Creators who fit: listed media kits, scored by the formats and topics the campaign wants. */
-function Matches({ campaign, already, onSend }: { campaign: Campaign; already: Set<string>; onSend: (picks: { kit: MediaKit; price: bigint }[]) => Promise<void> }) {
+function Matches({ campaign, already, onSend }: { campaign: Campaign; already: Set<string>; onSend: (picks: { kit: MediaKit; price: bigint }[]) => Promise<string[]> }) {
   const index = useIndex();
   const { events } = useEvents({ kinds: [KIND.mediaKit], limit: 200 });
   const members = useMembership(events.map((e) => e.pubkey));
@@ -283,8 +285,9 @@ function Matches({ campaign, already, onSend }: { campaign: Campaign; already: S
       {picks.length > 0 && (
         <button type="button" className="btn primary block" disabled={busy} onClick={async () => {
           setBusy(true);
-          await onSend(picks.map((p) => ({ kit: p.kit, price: parseUsd(picked[p.kit.creator] || '0') }))).finally(() => setBusy(false));
-          setPicked({});
+          const sent = await onSend(picks.map((p) => ({ kit: p.kit, price: parseUsd(picked[p.kit.creator] || '0') }))).finally(() => setBusy(false));
+          // Only the creators who got an offer leave the picks; the rest stay picked to try again.
+          setPicked((now) => Object.fromEntries(Object.entries(now).filter(([creator]) => !sent.includes(creator))));
         }}>{busy ? 'Sending…' : `Send ${picks.length} offer${picks.length > 1 ? 's' : ''} · ${usd(total)}`}</button>
       )}
     </div>
@@ -405,9 +408,16 @@ export function CampaignPage({ slug }: { slug: string }) {
 
   if (!campaign) return <><TopBar title="Campaign" back={() => navigate('/promote')} />{campaigns.loading ? <div className="skeleton" /> : <p className="page muted">This campaign isn’t available.</p>}</>;
 
-  async function send(picks: { kit: MediaKit; price: bigint }[]) {
+  /** Sends an offer to each pick; returns the creators who got one. */
+  async function send(picks: { kit: MediaKit; price: bigint }[]): Promise<string[]> {
     const c = campaign!;
-    let sent = 0;
+    const problem = campaignOffersProblem(c);
+    if (problem) {
+      toast(problem);
+      return [];
+    }
+    const sent: string[] = [];
+    let failure = '';
     for (const { kit, price } of picks) {
       // Named creators get a readable code (TRAILJANE); others a short one from their key (TRAIL3F9A).
       const p = getProfile(kit.creator);
@@ -423,13 +433,14 @@ export function CampaignPage({ slug }: { slug: string }) {
             code: c.promo ? promoCodeFor(c.promo, creatorName) : undefined, approval: c.approval, campaign: c.address,
           },
         }));
-        sent++;
+        sent.push(kit.creator);
       } catch (e) {
-        toast((e as Error).message);
+        failure = (e as Error).message;
       }
     }
-    toast(`Sent ${sent} offer${sent === 1 ? '' : 's'}. Creators see them in Find sponsors.`);
+    toast(offersSentMessage(sent.length, picks.length - sent.length, failure));
     setVersion((v) => v + 1);
+    return sent;
   }
 
   const paid = receipts.events.reduce((n, r) => n + BigInt(tagValue(r, 'amount') ?? '0'), 0n);
