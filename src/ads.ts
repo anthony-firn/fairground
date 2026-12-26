@@ -81,6 +81,7 @@ export const campaignAddress = (advertiser: string, slug: string) => `${KIND.cam
 /** A campaign is the advertiser's own plan. Offers made from it are the contracts, so it needs only a Nostr signature. */
 export function createCampaign(nostrKey: Uint8Array, c: CampaignInput): Event {
   if (c.end <= c.start) throw new Error('a campaign must end after it starts');
+  if (c.url && !isHttpsUrl(c.url)) throw new Error(`the landing page ${HTTPS_LINK}`);
   const tags = [
     ['d', c.slug],
     ['title', c.name],
@@ -152,6 +153,7 @@ export function promoCodeFor(base: string, creatorName: string): string {
 
 /** The landing page with UTM parameters naming Fairground, the campaign and the creator. */
 export function trackedUrl(url: string, campaign: string, creator: string): string {
+  if (!isHttpsUrl(url)) throw new Error(`the landing page ${HTTPS_LINK}`);
   const u = new URL(url);
   u.searchParams.set('utm_source', 'fairground');
   u.searchParams.set('utm_medium', 'host-read');
@@ -194,7 +196,7 @@ export interface PlacementInput {
   spots: Spot[];
   /** The disclosure shown while it plays, e.g. "Sponsored by Acme". */
   label: string;
-  /** The sponsor's page, behind the player's "Visit sponsor" button: read back only when it is an https: URL. */
+  /** The sponsor's page, behind the player's "Visit sponsor" button: an https: URL, or it is refused and never read back. */
   link?: string;
   code?: string;
   /** The words of the read, for the advertiser's approval and for transparency. */
@@ -217,6 +219,8 @@ const spotTag = (s: Spot) => ['spot', s.url, s.type, s.duration ? s.duration.toF
 
 /** An https: URL, the only kind a read's recording or sponsor link may be; a tag from a relay may hold anything. */
 export const isHttpsUrl = (v: unknown): v is string => typeof v === 'string' && v.startsWith('https://');
+/** Why a landing page or sponsor link that is not https: is refused when it is written. */
+export const HTTPS_LINK = 'must start with https://, the only links Fairground shows';
 
 function parseSpot(t: string[]): Spot | undefined {
   const [, url, type, duration, version, sampleRate, channels, audioStart, audioEnd] = t;
@@ -234,6 +238,7 @@ export function createPlacement(nostrKey: Uint8Array, p: PlacementInput, pq?: Pq
   if (p.end <= p.start) throw new Error('a placement must end after it starts');
   if (!p.spots.length || !p.slots.length) throw new Error('a placement needs a recording and at least one slot');
   if (!/sponsor|paid|\bad\b/i.test(p.label)) throw new Error('the label must disclose the sponsorship, e.g. “Sponsored by …”');
+  if (p.link && !isHttpsUrl(p.link)) throw new Error(`the sponsor link ${HTTPS_LINK}`);
   const tags = [
     ['d', p.acceptance.id],
     ['e', p.acceptance.id, '', 'sponsorship'],

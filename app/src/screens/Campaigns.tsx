@@ -11,6 +11,8 @@ import {
   CPM_GUIDE,
   createApproval,
   createCampaign,
+  HTTPS_LINK,
+  isHttpsUrl,
   parseCampaign,
   planBudget,
   promoCodeFor,
@@ -112,7 +114,8 @@ export function CampaignBuilder() {
     }
   }
 
-  const ready = name.trim() && product.trim() && (media.length || posts) && (!media.length || slots.length) && budget && cpm && start < end;
+  const urlProblem = url.trim() && !isHttpsUrl(url.trim()) ? `The landing page ${HTTPS_LINK}.` : undefined;
+  const ready = name.trim() && product.trim() && (media.length || posts) && (!media.length || slots.length) && budget && cpm && start < end && !urlProblem;
   return (
     <>
       <TopBar title="New campaign" back={() => history.back()} />
@@ -135,7 +138,7 @@ export function CampaignBuilder() {
         <Field label="Product or service"><input type="text" value={product} onChange={(e) => setProduct(e.target.value)} placeholder="Trailhead running shoes" /></Field>
         <Field label="Offer for listeners (optional)" hint="A specific offer makes host-reads work much harder."><input type="text" value={offer} onChange={(e) => setOffer(e.target.value)} placeholder="20% off your first order" /></Field>
         <div className="row wrap">
-          <Field label="Landing page"><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" /></Field>
+          <Field label="Landing page" hint={urlProblem && <span className="warn" role="alert">{urlProblem}</span>}><input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" /></Field>
           <Field label="Promo code base" hint="Each creator gets their own, e.g. TRAILJANE, so you can count results per creator."><input type="text" value={promo} onChange={(e) => setPromo(e.target.value.toUpperCase())} placeholder="TRAIL" /></Field>
         </div>
 

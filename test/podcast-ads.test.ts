@@ -228,12 +228,26 @@ test('a tag value that is not a string is skipped, not thrown on', () => {
   assert.equal(p.spots.length, 1, 'only the real recording');
 });
 
+const NOT_HTTPS = ['javascript:alert(1)', 'data:text/html,<p>hi</p>', 'intent://scan/#Intent;scheme=zxing;end', 'file:///etc/hosts', 'http://shop.test/acme'];
+
 test("the player's sponsor link is only ever an https: page", () => {
   const { acceptance } = deal();
-  const link = (url: string) => parsePlacement(fromRelay(placementFor(acceptance, { link: url })))!.link;
-  assert.equal(link('https://shop.test/acme?utm_source=fairground'), 'https://shop.test/acme?utm_source=fairground');
-  for (const url of ['javascript:alert(1)', 'data:text/html,<p>hi</p>', 'intent://scan/#Intent;scheme=zxing;end', 'file:///etc/hosts', 'http://shop.test/acme']) {
-    assert.equal(link(url), undefined, url);
+  const placed = fromRelay(placementFor(acceptance, { link: 'https://shop.test/acme?utm_source=fairground' }));
+  assert.equal(parsePlacement(placed)!.link, 'https://shop.test/acme?utm_source=fairground');
+  for (const url of NOT_HTTPS) assert.equal(parsePlacement(served(placed, 'r', url))!.link, undefined, url);
+});
+
+test('a landing page or sponsor link that is not https: is refused when written', () => {
+  const { acceptance } = deal();
+  const campaign = (url: string) => createCampaign(brand.nostrKey, {
+    slug: 'fall', name: 'Fall launch', objective: 'conversions', product: 'Trail shoe', url, points: [], avoid: [], formats: ['host-read'], media: ['audio'],
+    slots: ['pre'], start: T0, end: T0 + 28 * DAY, budget: parseUsd('1000'), cpm: parseUsd('25'), topics: [], regions: [], languages: [], exclude: [], approval: false,
+  });
+  assert.equal(parseCampaign(campaign('https://shop.test/shoe'))!.url, 'https://shop.test/shoe');
+  for (const url of NOT_HTTPS) {
+    assert.throws(() => campaign(url), /must start with https:\/\//, url);
+    assert.throws(() => trackedUrl(url, 'fall', creator.pubkey), /must start with https:\/\//, url);
+    assert.throws(() => placementFor(acceptance, { link: url }), /must start with https:\/\//, url);
   }
 });
 

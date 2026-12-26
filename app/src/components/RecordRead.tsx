@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Event } from 'nostr-tools/pure';
-import { createPlacement, type Slot, type Spot } from '@core/ads.ts';
+import { createPlacement, isHttpsUrl, type Slot, type Spot } from '@core/ads.ts';
 import { KIND } from '@core/kinds.ts';
 import { parseEpisode } from '@core/podcast.ts';
 import type { Offer } from '@core/sponsorship.ts';
@@ -34,6 +34,8 @@ export function RecordReadSheet({ acceptance, offer, onClose }: { acceptance: Ev
   const { account, toast } = useApp();
   const shows = useMyShows();
   const terms = offer.terms;
+  // An offer made before links had to be https: may carry another; players wouldn't show it, so it isn't published.
+  const link = isHttpsUrl(terms?.url) ? terms.url : undefined;
   const offered = terms?.slots.length ? terms.slots : (['pre', 'mid'] as Slot[]);
   const recorder = useRef<Awaited<ReturnType<typeof startRecording>>>(undefined);
   const [recording, setRecording] = useState(false);
@@ -85,7 +87,7 @@ export function RecordReadSheet({ acceptance, offer, onClose }: { acceptance: Ev
       setBusy('Publishing…');
       await publish(createPlacement(account.nostrKey, {
         acceptance, slots, start: fromDate(start), end: fromDate(end) + DAY, shows: onShows, video: onVideos && !!video,
-        spots, label: label.trim(), link: terms?.url, code: terms?.code, script: script.trim() || undefined,
+        spots, label: label.trim(), link, code: terms?.code, script: script.trim() || undefined,
       }, account.pq));
       toast(terms?.approval ? 'Sent to the sponsor to approve. It runs once they do.' : 'Your read is scheduled.');
       onClose();
@@ -105,7 +107,7 @@ export function RecordReadSheet({ acceptance, offer, onClose }: { acceptance: Ev
         {terms?.points.length ? <span><strong>Talking points:</strong> {terms.points.join(' · ')}</span> : null}
         {terms?.avoid.length ? <span className="warn"><strong>Don’t say:</strong> {terms.avoid.join(' · ')}</span> : null}
         {terms?.code && <span><strong>Your code:</strong> {terms.code}</span>}
-        {terms?.url && <span className="muted" style={{ wordBreak: 'break-all' }}><strong>Your link:</strong> {terms.url}</span>}
+        {link && <span className="muted" style={{ wordBreak: 'break-all' }}><strong>Your link:</strong> {link}</span>}
       </div>
       <p className="small muted">Read it in your own words, the way you’d recommend something to a friend. Say it’s sponsored; listeners also see “{label}”.</p>
       <div className="row wrap">

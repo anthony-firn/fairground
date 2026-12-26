@@ -430,6 +430,10 @@ creator has a post-quantum key. `content` is the script.
 - `["a", <show>]` to restrict it to shows (all shows when absent), `["scope", "video"]` to include videos,
   `["r", <link>]`, `["code", <promo code>]`, `["t", "ad"]`
 
+`r` is the sponsor's page, behind the player's "Visit sponsor" button. Clients ignore an `r` that is not an `https:`
+URL, and refuse to write one: a campaign's landing page, its tracked links and a placement's `r` must start with
+`https://`.
+
 It counts as the deal's delivery when it is by the creator, references the acceptance, names the advertiser, was
 published between acceptance and deadline, stays within the offer's flight (a day's grace either side) and uses only the
 offer's slots. The payment receipt's `delivery` is the placement version that was paid for.
