@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
-import { WORKER_POLICY, withPolicy } from '../app/csp.ts';
+import { builtPolicyProblem, POLICIES, WORKER_POLICY, withPolicy } from '../app/csp.ts';
 import { DEFAULT_GATEWAY, DEFAULT_RELAYS } from '../src/defaults.ts';
 import { DEFAULT_INDEXER } from '../src/rails/algorand.ts';
 import { ROUTER_API } from '../src/swap.ts';
@@ -143,6 +143,20 @@ test('the build refuses an inline <style> in a page whose policy blocks inline s
   const styled = '<head><meta charset="utf-8"><style>h1 { color: red }</style></head>';
   assert.throws(() => withPolicy(styled, '/leaf/index.html'), /inline style/);
   assert.match(withPolicy(styled, '/index.html'), /<style>/, "the app page's policy allows inline styles");
+});
+
+test('the post-build check passes a built page only with exactly its policy, before anything it governs', () => {
+  const source = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  const built = page('index.html');
+  assert.equal(builtPolicyProblem(built, '/index.html'), undefined);
+  assert.match(builtPolicyProblem(source, '/index.html') ?? '', /0 Content-Security-Policy meta tags/, 'a build without the plugin');
+  const reportOnly = source.replace('<meta charset="utf-8">',
+    `<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy-Report-Only" content="${POLICIES['/index.html'].join('; ')}">`);
+  assert.match(builtPolicyProblem(reportOnly, '/index.html') ?? '', /0 Content-Security-Policy meta tags/, 'Report-Only enforces nothing');
+  const afterBase = built.replace('<meta http-equiv="Content-Security-Policy"', '<base href="https://evil.example/">\n  <meta http-equiv="Content-Security-Policy"');
+  assert.match(builtPolicyProblem(afterBase, '/index.html') ?? '', /comes after/, 'after a <base>, which it governs');
+  assert.match(builtPolicyProblem(built, '/leaf/index.html') ?? '', /not the one in app\/csp.ts/);
+  assert.match(builtPolicyProblem(built, '/other.html') ?? '', /no policy/);
 });
 
 test('the app reaches what it uses, and not the local network', async () => {

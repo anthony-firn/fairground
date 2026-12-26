@@ -58,3 +58,18 @@ export function withPolicy(html: string, path: string): string {
   if (style) throw new Error(`${path} has an inline style, which its Content-Security-Policy blocks: ${style[0]}`);
   return html.replace(CHARSET, `${CHARSET}\n  <meta http-equiv="Content-Security-Policy" content="${policy.join('; ')}">`);
 }
+
+/**
+ * What is wrong with a built page's policy, if anything (tools/check-built-csp.ts runs it after a build): the page must
+ * carry exactly its policy from POLICIES, once, before anything the policy governs. A Report-Only policy enforces
+ * nothing, so it doesn't count.
+ */
+export function builtPolicyProblem(html: string, path: string): string | undefined {
+  const policy = POLICIES[path];
+  if (!policy) return 'app/csp.ts has no policy for it';
+  const metas = [...html.matchAll(/<meta\b[^>]*\bhttp-equiv=["']?content-security-policy(?=["'\s/>])[^>]*>/gi)];
+  if (metas.length !== 1) return `${metas.length} Content-Security-Policy meta tags, not one`;
+  if (metas[0][0].match(/\scontent="([^"]*)"/)?.[1] !== policy.join('; ')) return 'its policy is not the one in app/csp.ts';
+  const first = html.search(/<(base|link|script|style)\b/i);
+  if (first !== -1 && metas[0].index > first) return 'its policy comes after something it governs';
+}
