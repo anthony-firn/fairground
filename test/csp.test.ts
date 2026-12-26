@@ -1,13 +1,13 @@
 /**
- * The app's one Trusted Types policy (`app/src/lib/trustedTypes.ts`): it vouches for the model's worker and for no other
- * script URL, on the website and inside the iOS app, and the model (`app/src/lib/model.ts`) starts its worker with it.
+ * The app's one Trusted Types policy (`app/src/lib/trustedTypes.ts`): it vouches for the model's built worker and for
+ * no other script URL, not even one on the same origin; the model (`app/src/lib/model.ts`) starts its worker with it.
  * Then the Content-Security-Policy of each built page (`app/csp.ts`): what it lets the app and `/leaf/` reach.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
-import { withPolicy } from '../app/csp.ts';
+import { WORKER_POLICY, withPolicy } from '../app/csp.ts';
 import { DEFAULT_GATEWAY, DEFAULT_RELAYS } from '../src/defaults.ts';
 import { DEFAULT_INDEXER } from '../src/rails/algorand.ts';
 import { ROUTER_API } from '../src/swap.ts';
@@ -32,7 +32,8 @@ Object.defineProperty(globalThis, 'trustedTypes', {
 
 const WORKER = 'https://www.evolvetech.dev/play/fairground/assets/embed.worker-B1x2.js';
 
-// model.ts takes its worker's built URL from Vite (`?worker&url`) and core from `@core`: give it WORKER and src/.
+// trustedTypes.ts takes the worker's built URL from Vite (`?worker&url`), model.ts takes core from `@core`: give
+// them WORKER and src/.
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === './embed.worker.ts?worker&url') return { url: `data:text/javascript,${encodeURIComponent(`export default ${JSON.stringify(WORKER)}`)}`, shortCircuit: true };
@@ -53,29 +54,33 @@ Object.defineProperty(globalThis, 'Worker', {
 });
 Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: location.href } });
 
-const { WORKER_POLICY, workerUrl } = await import('../app/src/lib/trustedTypes.ts');
-// By URL, so the root type check doesn't follow it into the app's Vite and `@core` imports.
+// By URL, so the root type check doesn't follow them into the app's Vite and `@core` imports.
+const { modelWorkerUrl }: { modelWorkerUrl(): unknown } = await import(new URL('../app/src/lib/trustedTypes.ts', import.meta.url).href);
 const { currentEmbedder }: { currentEmbedder(): { embed(texts: string[]): Promise<Float32Array[]> } | undefined } =
   await import(new URL('../app/src/lib/model.ts', import.meta.url).href);
 
-const NOT_THE_APP = [
+const NOT_THE_WORKER = [
   'blob:https://www.evolvetech.dev/0b1f6c7e-1111-4222-8333-944455556666',
   'data:text/javascript,postMessage(1)',
   'javascript:alert(1)',
   'https://evil.example/w.js',
   '//evil.example/w.js',
-  'http://www.evolvetech.dev/play/fairground/assets/w.js',
-  'https://www.evolvetech.dev:8443/w.js',
+  'http://www.evolvetech.dev/play/fairground/assets/embed.worker-B1x2.js',
+  'https://www.evolvetech.dev:8443/play/fairground/assets/embed.worker-B1x2.js',
+  // The website's origin serves other apps, and the app has other scripts: none of them is the worker.
+  'https://www.evolvetech.dev/mail/assets/index-B1x2.js',
+  'https://www.evolvetech.dev/play/fairground/assets/main-B1x2.js',
+  '/src/lib/embed.worker.ts?worker_file&type=module',
 ];
 
-test('the model worker passes the one Trusted Types policy, and no other script URL does', () => {
-  assert.deepEqual(workerUrl(WORKER), { trusted: WORKER });
-  assert.deepEqual(workerUrl('/src/lib/embed.worker.ts?worker_file&type=module'),
-    { trusted: 'https://www.evolvetech.dev/src/lib/embed.worker.ts?worker_file&type=module' }, "the dev server's worker URL");
-  workerUrl(WORKER);
+test('the one Trusted Types policy vouches for the model worker and no other script URL, even from the same origin', () => {
+  assert.deepEqual(modelWorkerUrl(), { trusted: WORKER });
+  modelWorkerUrl();
   assert.deepEqual([...policies.keys()], [WORKER_POLICY], 'one policy, made once');
   assert.equal(WORKER_POLICY, 'fairground-worker');
-  for (const url of NOT_THE_APP) assert.throws(() => workerUrl(url), /Not one of the app's scripts/, url);
+  const rule = policies.get(WORKER_POLICY)!;
+  assert.equal(rule.createScriptURL('assets/embed.worker-B1x2.js'), WORKER, 'the same URL, relative to the page');
+  for (const url of NOT_THE_WORKER) assert.throws(() => rule.createScriptURL(url), /Not the model's worker/, url);
 });
 
 test("the model starts its worker with the policy's URL, once", () => {
@@ -85,22 +90,11 @@ test("the model starts its worker with the policy's URL, once", () => {
   assert.deepEqual(started, [{ url: { trusted: WORKER }, type: 'module' }]);
 });
 
-test("inside the iOS app the app's origin is capacitor://localhost", () => {
-  at('capacitor://localhost/');
-  try {
-    assert.deepEqual(workerUrl('capacitor://localhost/assets/embed.worker-B1x2.js'), { trusted: 'capacitor://localhost/assets/embed.worker-B1x2.js' });
-    assert.throws(() => workerUrl('https://localhost/assets/embed.worker-B1x2.js'), /Not one of the app's scripts/);
-  } finally {
-    at('https://www.evolvetech.dev/play/fairground/');
-  }
-});
-
-test('a browser without Trusted Types gets the same check', () => {
+test("a browser without Trusted Types gets the worker's plain URL", () => {
   const tt = Object.getOwnPropertyDescriptor(globalThis, 'trustedTypes')!;
   delete (globalThis as { trustedTypes?: unknown }).trustedTypes;
   try {
-    assert.equal(workerUrl(WORKER), WORKER);
-    for (const url of NOT_THE_APP) assert.throws(() => workerUrl(url), /Not one of the app's scripts/, url);
+    assert.equal(modelWorkerUrl(), WORKER);
   } finally {
     Object.defineProperty(globalThis, 'trustedTypes', tt);
   }

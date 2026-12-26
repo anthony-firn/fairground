@@ -1,15 +1,18 @@
 /**
  * The app's one Trusted Types policy, for a Content-Security-Policy that allows only this name
- * (`trusted-types fairground-worker`), so nothing else can turn a string into a script URL. The one script the app
- * starts from code is the model's worker (model.ts).
+ * (`trusted-types fairground-worker`, app/csp.ts), so nothing else can turn a string into a script URL. It vouches for
+ * one URL, the model's built worker (model.ts starts it), and not for the rest of the app's origin: on the website that
+ * origin also serves other apps.
  */
-export const WORKER_POLICY = 'fairground-worker';
+import { WORKER_POLICY } from '../../csp.ts';
+// The built worker's URL (Vite bundles it as it would for `new Worker(new URL(...))`).
+import embedWorker from './embed.worker.ts?worker&url';
 
-/** A URL from the app's own origin, as an absolute URL; anything else throws (a blob:, data: or another host). */
-function ownScript(url: string): string {
-  const u = new URL(url, location.href);
-  if (u.protocol !== location.protocol || u.host !== location.host) throw new TypeError(`Not one of the app's scripts: ${url}`);
-  return u.href;
+/** The model's worker as an absolute URL; anything else throws, even another script of the app or of its origin. */
+function theWorker(url: string): string {
+  const worker = new URL(embedWorker, location.href).href;
+  if (new URL(url, location.href).href !== worker) throw new TypeError(`Not the model's worker: ${url}`);
+  return worker;
 }
 
 // TypeScript's DOM library has no Trusted Types yet; a TrustedScriptURL is typed here as the string it stands for.
@@ -17,12 +20,12 @@ type Policy = { createScriptURL(url: string): string };
 let policy: Policy | undefined;
 
 /**
- * `url` for `new Worker()`: a TrustedScriptURL from the policy where the browser has Trusted Types (it requires one),
- * the checked URL where it doesn't. Throws for a URL from anywhere but the app.
+ * The model worker's URL for `new Worker()`: a TrustedScriptURL from the policy where the browser has Trusted Types (it
+ * requires one), the plain URL where it doesn't.
  */
-export function workerUrl(url: string): string {
+export function modelWorkerUrl(): string {
   const tt = (globalThis as { trustedTypes?: { createPolicy(name: string, rules: Policy): Policy } }).trustedTypes;
-  if (!tt) return ownScript(url);
-  policy ??= tt.createPolicy(WORKER_POLICY, { createScriptURL: ownScript });
-  return policy.createScriptURL(url);
+  if (!tt) return theWorker(embedWorker);
+  policy ??= tt.createPolicy(WORKER_POLICY, { createScriptURL: theWorker });
+  return policy.createScriptURL(embedWorker);
 }

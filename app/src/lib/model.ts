@@ -1,9 +1,7 @@
 /** The reader's AI model: in the browser by default, their own Ollama if they choose, or none. */
 import { BROWSER_MODEL, ollamaEmbedder, type Embedder } from '@core/feed.ts';
 import { load } from './storage.ts';
-import { workerUrl } from './trustedTypes.ts';
-// The built worker's URL (Vite bundles it as it would for `new Worker(new URL(...))`), so it can pass the policy.
-import embedWorker from './embed.worker.ts?worker&url';
+import { modelWorkerUrl } from './trustedTypes.ts';
 
 export type ModelChoice = { kind: 'browser' } | { kind: 'ollama'; model: string; url: string } | { kind: 'off' };
 
@@ -19,7 +17,7 @@ function browserEmbedder(): Embedder {
     id: BROWSER_MODEL,
     embed(texts) {
       if (!worker) {
-        worker = new Worker(workerUrl(embedWorker), { type: 'module' });
+        worker = new Worker(modelWorkerUrl(), { type: 'module' });
         worker.onmessage = (e: MessageEvent<{ id: number; vectors?: number[][]; error?: string }>) => {
           const job = waiting.get(e.data.id);
           waiting.delete(e.data.id);

@@ -6,7 +6,8 @@
  * Added when the app is built (vite.config.ts), not in the source pages: the dev server's React Refresh preamble is an
  * inline script, which these policies block.
  */
-import { WORKER_POLICY } from './src/lib/trustedTypes.ts';
+/** The one Trusted Types policy the app may create (app/src/lib/trustedTypes.ts), for the model's worker. */
+export const WORKER_POLICY = 'fairground-worker';
 
 export const POLICIES: Record<string, string[]> = {
   // The app shows media from any HTTPS host and uploads to the Blossom servers the reader picks, reads the relays the

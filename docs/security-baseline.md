@@ -160,7 +160,8 @@ Known limits found in review and not fixed:
   page), no inline script or eval, connections only over HTTPS and secure WebSockets plus a local Ollama and
   WebSockets on the same device, and Trusted Types required. The one script the app starts from code, the model's
   worker, goes through the one policy allowed, `fairground-worker` (`app/src/lib/trustedTypes.ts`), which accepts only
-  the app's own origin. On the website the site's header applies as well, so Trusted Types are now enforced there too.
+  the worker's built URL, not the rest of the origin, which on the website also serves other apps. On the website the
+  site's header applies as well, so Trusted Types are now enforced there too.
   The `/leaf/` page, which receives account keys, allows no Trusted Types policy and connects only to algod. The
   build refuses a page without a policy or with an inline script.
   Not covered: the app page still connects to any HTTPS or secure WebSocket host, which reader-chosen relays, media
