@@ -231,7 +231,8 @@ test('a tag value that is not a string is skipped, not thrown on', () => {
   assert.equal(p.spots.length, 1, 'only the real recording');
 });
 
-const NOT_HTTPS = ['javascript:alert(1)', 'data:text/html,<p>hi</p>', 'intent://scan/#Intent;scheme=zxing;end', 'file:///etc/hosts', 'http://shop.test/acme'];
+const NOT_HTTPS = ['javascript:alert(1)', 'data:text/html,<p>hi</p>', 'intent://scan/#Intent;scheme=zxing;end', 'file:///etc/hosts', 'http://shop.test/acme',
+  'https://', 'https://shop test/acme'];
 
 test("the player's sponsor link is only ever an https: page", () => {
   const { acceptance } = deal();
@@ -248,9 +249,9 @@ test('a landing page or sponsor link that is not https: is refused when written'
   });
   assert.equal(parseCampaign(campaign('https://shop.test/shoe'))!.url, 'https://shop.test/shoe');
   for (const url of NOT_HTTPS) {
-    assert.throws(() => campaign(url), /must start with https:\/\//, url);
-    assert.throws(() => trackedUrl(url, 'fall', creator.pubkey), /must start with https:\/\//, url);
-    assert.throws(() => placementFor(acceptance, { link: url }), /must start with https:\/\//, url);
+    assert.throws(() => campaign(url), /must be a complete https:\/\/ address/, url);
+    assert.throws(() => trackedUrl(url, 'fall', creator.pubkey), /must be a complete https:\/\/ address/, url);
+    assert.throws(() => placementFor(acceptance, { link: url }), /must be a complete https:\/\/ address/, url);
   }
 });
 

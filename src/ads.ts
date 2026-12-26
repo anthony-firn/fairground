@@ -231,10 +231,20 @@ export const placementAddress = (creator: string, acceptanceId: string) => `${KI
 const spotTag = (s: Spot) => ['spot', s.url, s.type, s.duration ? s.duration.toFixed(3) : '',
   ...(s.mp3 ? [String(s.mp3.version), String(s.mp3.sampleRate), String(s.mp3.channels), String(s.mp3.audioStart), String(s.mp3.audioEnd)] : [])];
 
-/** An https: URL, the only kind a read's recording or sponsor link may be; a tag from a relay may hold anything. */
-export const isHttpsUrl = (v: unknown): v is string => typeof v === 'string' && v.startsWith('https://');
+/**
+ * An https: URL that parses, with a host: the only kind a read's recording or sponsor link may be; a tag from a relay may
+ * hold anything. Parsed with new URL rather than URL.canParse, which the iOS 15 and 16 web views the app supports lack.
+ */
+export const isHttpsUrl = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !v.startsWith('https://')) return false;
+  try {
+    return new URL(v).host !== '';
+  } catch {
+    return false;
+  }
+};
 /** Why a landing page or sponsor link that is not https: is refused when it is written. */
-export const HTTPS_LINK = 'must start with https://, the only links Fairground shows';
+export const HTTPS_LINK = 'must be a complete https:// address, the only links Fairground shows';
 
 function parseSpot(t: string[]): Spot | undefined {
   const [, url, type, duration, version, sampleRate, channels, audioStart, audioEnd] = t;
