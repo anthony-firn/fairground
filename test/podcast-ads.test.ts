@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { npubEncode } from 'nostr-tools/nip19';
 import { randomBytes } from '@noble/hashes/utils.js';
-import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import { generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import {
   breaksFor,
   createApproval,
@@ -216,6 +216,17 @@ test('once the advertiser has paid, a second acceptance from the creator can not
 });
 
 const media = { creator: creator.pubkey, kind: 'audio' as const, show: showAddr, duration: 10, marks: [{ at: 5, byteOffset: MID }] };
+
+/** A placement as a relay might serve it, with one tag's value swapped; parsing doesn't check the signature. */
+const served = (ev: Event, name: string, value: unknown) => ({ ...ev, tags: ev.tags.map((t) => (t[0] === name ? [name, value] : t)) }) as Event;
+
+test('a tag value that is not a string is skipped, not thrown on', () => {
+  const { acceptance } = deal();
+  const ev = served(fromRelay(placementFor(acceptance, { link: 'https://shop.test/acme' })), 'r', 42);
+  const p = parsePlacement({ ...ev, tags: [...ev.tags, ['spot', { url: 'https://files.test/x.mp3' }, 'audio/mpeg'], ['spot', 'https://files.test/y.mp3', 7]] } as Event)!;
+  assert.equal(p.link, undefined);
+  assert.equal(p.spots.length, 1, 'only the real recording');
+});
 
 test("the player's sponsor link is only ever an https: page", () => {
   const { acceptance } = deal();

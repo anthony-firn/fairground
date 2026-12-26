@@ -215,9 +215,12 @@ export const placementAddress = (creator: string, acceptanceId: string) => `${KI
 const spotTag = (s: Spot) => ['spot', s.url, s.type, s.duration ? s.duration.toFixed(3) : '',
   ...(s.mp3 ? [String(s.mp3.version), String(s.mp3.sampleRate), String(s.mp3.channels), String(s.mp3.audioStart), String(s.mp3.audioEnd)] : [])];
 
+/** An https: URL, the only kind a read's recording or sponsor link may be; a tag from a relay may hold anything. */
+export const isHttpsUrl = (v: unknown): v is string => typeof v === 'string' && v.startsWith('https://');
+
 function parseSpot(t: string[]): Spot | undefined {
   const [, url, type, duration, version, sampleRate, channels, audioStart, audioEnd] = t;
-  if (!url?.startsWith('https://') || !/^(audio|video)\//.test(type ?? '') && !/mpegurl/i.test(type ?? '')) return undefined;
+  if (!isHttpsUrl(url) || typeof type !== 'string' || !/^(audio|video)\//.test(type) && !/mpegurl/i.test(type)) return undefined;
   const spot: Spot = { url, type, duration: Number(duration) > 0 ? Number(duration) : undefined };
   const mp3 = [version, sampleRate, channels, audioStart, audioEnd].map(Number);
   if (version && [1, 2, 2.5].includes(mp3[0]) && mp3[1] > 0 && (mp3[2] === 1 || mp3[2] === 2) && Number.isSafeInteger(mp3[3]) && mp3[3] >= 0 && Number.isSafeInteger(mp3[4]) && mp3[4] > mp3[3]) {
@@ -254,6 +257,7 @@ export function parsePlacement(ev: Event): Placement | undefined {
   const [, start, end] = tag(ev, 'flight') ?? [];
   const label = tagValue(ev, 'label');
   const advertiser = tagValue(ev, 'p');
+  const link = tagValue(ev, 'r');
   if (ev.kind !== KIND.placement || !acceptanceId || tagValue(ev, 'd') !== acceptanceId || !label || !advertiser || !start || !end) return undefined;
   const spots = ev.tags.filter((t) => t[0] === 'spot').map(parseSpot).filter((s): s is Spot => !!s);
   const slots = values(ev, 'slot').filter((s): s is Slot => SLOTS.includes(s as Slot));
@@ -271,7 +275,7 @@ export function parsePlacement(ev: Event): Placement | undefined {
     video: values(ev, 'scope').includes('video'),
     spots,
     label,
-    link: tagValue(ev, 'r')?.startsWith('https://') ? tagValue(ev, 'r') : undefined,
+    link: isHttpsUrl(link) ? link : undefined,
     code: tagValue(ev, 'code'),
     script: ev.content || undefined,
   };
