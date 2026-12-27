@@ -66,6 +66,24 @@ export async function publishTo(targets: string[], ev: Event): Promise<number> {
   return ok;
 }
 
+/**
+ * Publishes to these relays only, on connections of its own that never sign in (NIP-42) and close afterwards, so the
+ * relay can't tie the event to an account this app signed in as. It still sees the connection's IP address.
+ */
+export async function publishSignedOut(targets: string[], ev: Event): Promise<number> {
+  markUsed();
+  if (READ_ONLY) return targets.length;
+  const own = new SimplePool();
+  try {
+    const results = await Promise.allSettled(own.publish(targets, ev));
+    const ok = results.filter((r) => r.status === 'fulfilled').length;
+    if (!ok) throw new Error('No relay accepted it. Check your connection and try again.');
+    return ok;
+  } finally {
+    own.destroy();
+  }
+}
+
 const firstRelay = new Map<string, string>();
 const credited = new Set<string>();
 

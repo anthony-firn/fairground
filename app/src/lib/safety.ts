@@ -5,20 +5,23 @@
 import { finalizeEvent, type Event } from 'nostr-tools/pure';
 import { reportTemplate, type ReportReason } from '@core/commerce.ts';
 import { detectLanguage } from '@core/language.ts';
-import { inboxKey, PRIVATE_ONLY, REPORT_LIMITS, reportRoute, reportText, type PrivateReason, type PrivateReport } from '@core/reports.ts';
+import { inboxKem, inboxKey, PRIVATE_ONLY, REPORT_LIMITS, reportRelays, reportRoute, type PrivateReason, type PrivateReport, type ReportInbox } from '@core/reports.ts';
 import { assess } from '@core/safety.ts';
 import { readerLangs } from './language.ts';
 import type { Account } from './account.ts';
-import { sendMessage, type Message } from './dm.ts';
+import type { Message } from './dm.ts';
 import { getProfile } from './hooks.ts';
-import { publish } from './net.ts';
+import { publish, publishSignedOut } from './net.ts';
 import { load, save } from './storage.ts';
 
 /**
- * The moderators' key, set when the app is built (VITE_REPORT_INBOX, src/reports.ts). Off by default: without it,
- * reports are public NIP-56 events only, as before.
+ * The moderators' keys and relays, set when the app is built (VITE_REPORT_INBOX, VITE_REPORT_INBOX_KEM and
+ * VITE_REPORT_RELAYS, src/reports.ts). Off by default: without all three, reports are public NIP-56 events only, as before.
  */
-const INBOX = inboxKey(import.meta.env.VITE_REPORT_INBOX);
+const INBOX_KEY = inboxKey(import.meta.env.VITE_REPORT_INBOX);
+const INBOX_KEM = inboxKem(import.meta.env.VITE_REPORT_INBOX_KEM);
+const INBOX_RELAYS = reportRelays(import.meta.env.VITE_REPORT_RELAYS);
+const INBOX: ReportInbox | undefined = INBOX_KEY && INBOX_KEM && INBOX_RELAYS.length ? { pubkey: INBOX_KEY, kem: INBOX_KEM } : undefined;
 export const privateReports = !!INBOX;
 
 export interface SafetySettings {
@@ -71,9 +74,14 @@ export function hideAccount(pubkey: string): void {
   save('muted', [...muted]);
 }
 
-/** Sends a report to the moderators privately; throws when no relay took it. */
+/**
+ * Sends a report to the moderators privately, to their relays only, on a connection that never signs in; the reporter
+ * keeps no copy. Throws when no relay took it.
+ */
 async function sendPrivately(account: Account, report: PrivateReport) {
-  await sendMessage(account, INBOX!, reportText(report), report);
+  // Loaded on first use, so builds with private reports off don't carry the post-quantum code.
+  const { wrapReport } = await import('@core/reportwrap.ts');
+  await publishSignedOut(INBOX_RELAYS, wrapReport(report, account.nostrKey, INBOX!));
 }
 
 /**

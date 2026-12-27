@@ -1,15 +1,17 @@
 /**
- * Private reports. A report goes to the moderators' key as a private message (NIP-17: sealed and gift-wrapped, as the
- * app's messages are), so relays see neither who reported nor what, and a report of child sexual abuse or of intimate
- * images shared without consent never becomes a public event that points people to the material. The moderators'
- * inbox (tools/report-inbox.ts) keeps each report as a ticket due 48 hours after it arrived.
+ * Private reports. A report goes to the moderators' key as a private message, sealed and gift-wrapped as NIP-17 and
+ * NIP-59 do, with the gift wrap's encryption made post-quantum (reportwrap.ts, which the app loads only when it sends a
+ * report). Relays can't read a report or see who signed it, and a report of child sexual abuse or of intimate images
+ * shared without consent never becomes a public event that points people to the material. A relay that takes a report
+ * does see the connection it came on: its IP address, and the account, if that connection had signed in, which is why
+ * the app sends reports on a connection of their own that never signs in. The moderators' inbox
+ * (tools/report-inbox.ts) keeps each report as a ticket due 48 hours after it was sent.
  *
- * Off unless the app is built with the moderators' key (VITE_REPORT_INBOX); without it, reports stay public NIP-56
- * events, as before.
+ * Off unless the app is built with the moderators' key, their post-quantum key and their relays (VITE_REPORT_INBOX,
+ * VITE_REPORT_INBOX_KEM, VITE_REPORT_RELAYS); without them, reports stay public NIP-56 events, as before.
  */
+import { base64 } from '@scure/base';
 import { decode, npubEncode } from 'nostr-tools/nip19';
-import * as nip59 from 'nostr-tools/nip59';
-import { getEventHash, getPublicKey, type Event } from 'nostr-tools/pure';
 import { now } from './tags.ts';
 
 export const REPORT_REASONS = ['csam', 'ncii', 'illegal', 'spam', 'impersonation', 'nudity', 'profanity', 'malware', 'other'] as const;
@@ -88,7 +90,7 @@ export function parseReport(data: unknown): PrivateReport | undefined {
   return { type: 'fairground/report', reason: r.reason as PrivateReason, target, ...(r.note ? { note: r.note as string } : {}) };
 }
 
-/** The report as text, for reading it in any app that shows NIP-17 messages. */
+/** The report as text: the rumor's readable content. */
 export function reportText(r: PrivateReport): string {
   const { event, messages } = r.target;
   const what = event ? `Event ${event.id} (kind ${event.kind})` : messages ? `${messages.length} private messages` : 'Account';
@@ -104,34 +106,63 @@ export function messageRumor(to: string, text: string, data?: unknown, created_a
   return { kind: 14, content: text, tags, created_at };
 }
 
-/** A report gift-wrapped for the moderators, exactly as the app sends it through dm.ts. */
-export const wrapReport = (report: PrivateReport, reporterKey: Uint8Array, inbox: string, at = now()): Event =>
-  nip59.wrapEvent(messageRumor(inbox, reportText(report), report, at), reporterKey, inbox);
+/** Sizes in bytes of an X-Wing public key, ciphertext and secret key (a seed). */
+export const KEM_SIZES = { publicKey: 1216, cipherText: 1120, secretKey: 32 } as const;
 
-export interface ReceivedReport {
-  /** The rumor's hash: the same report fetched twice has the same id. */
-  id: string;
-  from: string;
-  /** When the reporter sent it, by their clock. */
-  at: number;
-  report: PrivateReport;
+/** Where reports go, pinned in the app when it is built. */
+export interface ReportInbox {
+  /** The moderators' Nostr public key (hex). */
+  pubkey: string;
+  /** Their X-Wing public key. */
+  kem: Uint8Array;
 }
 
-/** Opens a gift wrap with the moderators' key: the report inside, or undefined when it holds none for this key. */
-export function openReport(wrap: Event, inboxSecret: Uint8Array): ReceivedReport | undefined {
+/** The moderators' keys, which only their inbox tool holds. */
+export interface InboxKeys {
+  /** The Nostr secret key. */
+  secret: Uint8Array;
+  /** The X-Wing secret key: a 32-byte seed. */
+  kemSecret: Uint8Array;
+}
+
+/** The moderators' X-Wing public key from a build setting (base64), or undefined when it is unset or malformed. */
+export function inboxKem(raw: string | undefined): Uint8Array | undefined {
   try {
-    // Checks the seal's signature and that the rumor is the sealer's own.
-    const rumor = nip59.unwrapEvent(wrap, inboxSecret);
-    if (rumor.kind !== 14 || rumor.tags.find((t) => t[0] === 'p')?.[1] !== getPublicKey(inboxSecret) || !Number.isSafeInteger(rumor.created_at)) return undefined;
-    const report = parseReport(JSON.parse(rumor.tags.find((t) => t[0] === 'fairground')?.[1] ?? 'null'));
-    return report && { id: getEventHash(rumor), from: rumor.pubkey, at: rumor.created_at, report };
+    const key = base64.decode(raw?.trim() ?? '');
+    return key.length === KEM_SIZES.publicKey ? key : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** The moderators' relays from a build setting (separated by commas or spaces): wss: URLs, or ws: on this machine; at most 8. */
+export function reportRelays(raw: string | undefined): string[] {
+  const ok = (u: string) => {
+    try {
+      const url = new URL(u);
+      return url.protocol === 'wss:' || (url.protocol === 'ws:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
+    } catch {
+      return false;
+    }
+  };
+  return [...new Set((raw ?? '').split(/[\s,]+/).filter(ok))].slice(0, 8);
+}
+
+export interface ReceivedReport {
+  /** The rumor's hash: the same report fetched twice has the same id. */
+  id: string;
+  from: string;
+  /** When the reporter sent it, by their clock, which anyone can set: see `addTickets`. */
+  at: number;
+  report: PrivateReport;
+}
+
 /** Hours from a report's arrival to its ticket's due time. */
 export const TICKET_HOURS = 48;
+/** How far before the inbox saw it a report may say it was sent: the three days a pull looks back. */
+export const REPORT_SKEW = 3 * 86_400;
+/** Open tickets one reporter can have; reports past that wait until some are closed. */
+export const OPEN_PER_REPORTER = 10;
 
 export interface Ticket {
   id: string;
@@ -139,24 +170,36 @@ export interface Ticket {
   reason: PrivateReason;
   target: ReportTarget;
   note?: string;
-  /** The earlier of when the inbox first saw the report and when the reporter sent it. */
+  /**
+   * When the reporter sent it, kept within the three days before the inbox first saw it (`REPORT_SKEW`), so a report
+   * can't date itself into the past to look overdue.
+   */
   receivedAt: number;
   dueAt: number;
   status: 'open' | 'closed';
   closedAt?: number;
+  /** False when the reporter has no Fairground key binding: the report came from outside the app. */
+  member?: boolean;
 }
 
-/** Adds a ticket, due `TICKET_HOURS` after arrival, for each report that has none yet. */
-export function addTickets(tickets: Ticket[], received: ReceivedReport[], seenAt: number): Ticket[] {
+/**
+ * Adds a ticket, due `TICKET_HOURS` after arrival, for each report that has none yet, up to `OPEN_PER_REPORTER` open
+ * tickets per reporter; the rest wait (a later pull adds them once some are closed). `members` are the reporters with a
+ * Fairground key binding; when given, every new ticket says whether its reporter is one.
+ */
+export function addTickets(tickets: Ticket[], received: ReceivedReport[], seenAt: number, members?: ReadonlySet<string>): Ticket[] {
   const known = new Set(tickets.map((t) => t.id));
+  const open = new Map<string, number>();
+  for (const t of tickets) if (t.status === 'open') open.set(t.from, (open.get(t.from) ?? 0) + 1);
   const added: Ticket[] = [];
-  for (const r of received) {
-    if (known.has(r.id)) continue;
+  for (const r of [...received].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))) {
+    if (known.has(r.id) || (open.get(r.from) ?? 0) >= OPEN_PER_REPORTER) continue;
     known.add(r.id);
-    const receivedAt = Math.max(0, Math.min(seenAt, r.at));
+    open.set(r.from, (open.get(r.from) ?? 0) + 1);
+    const receivedAt = Math.min(seenAt, Math.max(seenAt - REPORT_SKEW, r.at));
     added.push({
       id: r.id, from: r.from, reason: r.report.reason, target: r.report.target, ...(r.report.note ? { note: r.report.note } : {}),
-      receivedAt, dueAt: receivedAt + TICKET_HOURS * 3600, status: 'open',
+      receivedAt, dueAt: receivedAt + TICKET_HOURS * 3600, status: 'open', ...(members ? { member: members.has(r.from) } : {}),
     });
   }
   return [...tickets, ...added];
