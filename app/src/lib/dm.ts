@@ -6,6 +6,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as nip59 from 'nostr-tools/nip59';
 import { finalizeEvent, getEventHash, type Event } from 'nostr-tools/pure';
+import { messageRumor } from '@core/reports.ts';
 import type { Account } from './account.ts';
 import { publishTo, query, relays, subscribe } from './net.ts';
 
@@ -38,14 +39,12 @@ async function inboxRelays(pubkey: string): Promise<string[]> {
 }
 
 export async function sendMessage(account: Account, to: string, text: string, data?: unknown): Promise<void> {
-  const tags = [['p', to]];
-  if (data !== undefined) tags.push(['fairground', JSON.stringify(data)]);
-  const rumor = { kind: 14, content: text, tags, created_at: Math.floor(Date.now() / 1000) };
+  const rumor = messageRumor(to, text, data);
   const forThem = nip59.wrapEvent(rumor, account.nostrKey, to);
   const forMe = nip59.wrapEvent(rumor, account.nostrKey, account.pubkey);
   await publishTo(await inboxRelays(to), forThem);
   await publishTo(relays(), forMe).catch(() => undefined);
-  remember({ id: forMe.id, pubkey: account.pubkey, created_at: rumor.created_at, kind: 14, tags, content: text }, account.pubkey);
+  remember({ id: forMe.id, pubkey: account.pubkey, created_at: rumor.created_at, kind: 14, tags: rumor.tags, content: text }, account.pubkey);
 }
 
 function remember(rumor: { id: string; pubkey: string; created_at: number; kind: number; tags: string[][]; content: string }, me: string) {

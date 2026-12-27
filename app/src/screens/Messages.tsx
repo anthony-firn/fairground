@@ -4,12 +4,13 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { parseOrder, parseOrderUpdate, parseQuote } from '@core/commerce.ts';
-import { Avatar, Name, TopBar } from '../components/ui.tsx';
+import { ReportReasons } from '../components/PostMenu.tsx';
+import { Avatar, Icon, Name, Sheet, TopBar } from '../components/ui.tsx';
 import { useApp } from '../context.ts';
 import { useMembership } from '../lib/members.ts';
 import { sendMessage, useMessages, type Message } from '../lib/dm.ts';
 import { timeAgo, usd } from '../lib/format.ts';
-import { isBlocked } from '../lib/safety.ts';
+import { isBlocked, privateReports, REPORT_MESSAGES, reportMessages } from '../lib/safety.ts';
 import { load } from '../lib/storage.ts';
 import { useAcceptQuote } from './Market.tsx';
 
@@ -68,6 +69,7 @@ export function ConversationThread({ pubkey }: { pubkey: string }) {
   const messages = useMessages().filter((m) => (m.from === pubkey && m.to === account.pubkey) || (m.from === account.pubkey && m.to === pubkey));
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const { accept, dialog } = useAcceptQuote();
   // scrollIntoView returns a Promise in current browsers; an effect must not return it.
@@ -76,7 +78,9 @@ export function ConversationThread({ pubkey }: { pubkey: string }) {
   }, [messages.length]);
   return (
     <>
-      <TopBar title={<Name pubkey={pubkey} />} back={() => history.back()} />
+      <TopBar title={<Name pubkey={pubkey} />} back={() => history.back()}>
+        {privateReports && <button type="button" className="icon-btn" onClick={() => setReporting(true)} aria-label="Report"><Icon name="more" /></button>}
+      </TopBar>
       <div className="page" style={{ gap: 8 }}>
         {!messages.length && <p className="muted center small">Start the conversation. Only the two of you can read it.</p>}
         {messages.map((m) => {
@@ -108,6 +112,15 @@ export function ConversationThread({ pubkey }: { pubkey: string }) {
         </form>
       </div>
       {dialog}
+      {reporting && (
+        <Sheet title="Report this conversation" onClose={() => setReporting(false)}>
+          <ReportReasons note={`Sends their last ${REPORT_MESSAGES} messages privately to the moderators.`} onPick={async (reason) => {
+            await reportMessages(account, pubkey, messages, reason);
+            toast('Reported. You won’t see this account again.');
+            history.back();
+          }} />
+        </Sheet>
+      )}
     </>
   );
 }
