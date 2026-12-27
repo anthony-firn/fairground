@@ -6,16 +6,22 @@
  *   node tools/sign-list.ts sign <list.json> --key <key-file>   # or FAIRGROUND_LIST_KEY="$(cat <key-file>)"; prints the signed list
  *   node tools/sign-list.ts check <signed.json> <issuer.json> <list id>
  *
- * list.json holds `id`, `version` (higher than the last one published) and `entries` (each with `kind`, `value`,
- * `action`, `reason` and `basis`, and optionally `chain`, `addedAt` and `appealRef`); optionally `scope` (default
- * ["*"]), `rules` (default []), `issuedAt` (default now) and `expiresAt` (default 30 days after issue).
+ * list.json holds `id`, `version` (higher than the last one published, by less than ten billion) and `entries` (each
+ * with `kind`, `value`, `action`, `reason` and `basis`, and optionally `chain`, `addedAt`, `appealRef` and `blind`);
+ * optionally `scope` (default ["*"]), `rules` (default []), `issuedAt` (default now), `expiresAt` (default 30 days
+ * after issue) and `blindAll`. Only these fields are copied into the signed list.
+ *
+ * A hosted list is public. Entries for child sexual abuse (`csam`) and intimate images (`ncii`) are always blinded:
+ * the signed list carries a salted SHA-256 of the value, with a new random salt each time, never the value. Set
+ * `blind: true` on an entry, or `blindAll: true` on the list, to blind others. So list.json, which holds the values in
+ * clear, stays private like the key; only the signed output is published.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
 import { base64 } from '@scure/base';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
-import { checkList, signList, type List, type ListEntry, type TrustedIssuer } from '../src/lawful.ts';
+import { BLINDED_REASONS, blindValue, checkList, entryProblem, signList, type List, type ListEntry, type TrustedIssuer } from '../src/lawful.ts';
 import { generatePqKeys } from '../src/pq.ts';
 import { now } from '../src/tags.ts';
 
@@ -58,13 +64,23 @@ export function run(args: string[], env: Record<string, string | undefined> = pr
   }
   if (command === 'sign' && rest[0] && !rest[0].startsWith('--')) {
     const key = readKey(rest, env);
-    const input = JSON.parse(readFileSync(rest[0], 'utf8')) as Partial<List> & { entries?: Partial<ListEntry>[] };
+    const input = JSON.parse(readFileSync(rest[0], 'utf8')) as Partial<List> & { blindAll?: boolean; entries?: (ListEntry & { blind?: boolean })[] };
     const issuedAt = input.issuedAt ?? at;
+    const salt = bytesToHex(randomBytes(32));
+    const entries = (Array.isArray(input.entries) ? input.entries : []).map((e, i) => {
+      if (e && typeof e === 'object' && ('blinded' in e || 'salt' in input)) throw new Error('list.json holds values in clear; the tool blinds them');
+      const entry: ListEntry = {
+        kind: e?.kind, value: e?.value, ...(e?.chain !== undefined ? { chain: e.chain } : {}), action: e?.action, reason: e?.reason,
+        basis: e?.basis, addedAt: e?.addedAt ?? issuedAt, ...(e?.appealRef !== undefined ? { appealRef: e.appealRef } : {}),
+      };
+      const problem = entryProblem(entry);
+      if (problem) throw new Error(`entry ${i + 1}: ${problem}`);
+      const blind = BLINDED_REASONS.has(entry.reason) || (e as { blind?: unknown }).blind === true || input.blindAll === true;
+      return blind ? { ...entry, value: blindValue(salt, entry.kind, entry.value), blinded: true as const } : entry;
+    });
     const list = {
       id: input.id, version: input.version, issuedAt, expiresAt: input.expiresAt ?? issuedAt + DAYS_VALID * 86_400,
-      scope: input.scope ?? ['*'],
-      entries: (input.entries ?? []).map((e) => ({ ...e, addedAt: e.addedAt ?? issuedAt })),
-      rules: input.rules ?? [],
+      scope: input.scope ?? ['*'], salt, entries, rules: input.rules ?? [],
     } as Omit<List, 'issuer'>;
     return JSON.stringify(signList(list, hexToBytes(key.nostrKey), generatePqKeys(hexToBytes(key.pqSeed))));
   }
@@ -73,7 +89,8 @@ export function run(args: string[], env: Record<string, string | undefined> = pr
     const checked = checkList(readFileSync(rest[0], 'utf8'), { id: rest[2], issuers, now: at });
     if ('problem' in checked) throw new Error(`refused (${checked.problem}): ${checked.detail}`);
     const { list } = checked;
-    return `ok: ${list.id} version ${list.version}, ${list.entries.length} entries, expires ${new Date(list.expiresAt * 1000).toISOString()}`;
+    const blinded = list.entries.filter((e) => e.blinded).length;
+    return `ok: ${list.id} version ${list.version}, ${list.entries.length} entries (${blinded} blinded), expires ${new Date(list.expiresAt * 1000).toISOString()}`;
   }
   throw new Error('usage: keygen <key-file> | sign <list.json> [--key <key-file>] | check <signed.json> <issuer.json> <list id>');
 }

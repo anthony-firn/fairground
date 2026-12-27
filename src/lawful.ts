@@ -3,10 +3,12 @@
  * gateway, the app and later tools can share.
  *
  * A list is the JSON content of an addressable event (kind 33481, `d` = the list's id) signed with the project's hybrid
- * Schnorr + ML-DSA-65 signature (pq.ts), so the same document works as a static file and as a relay event. A consumer
- * trusts only the issuers it names, applies a list only when it is for the expected id, unexpired and not older than
- * the one in force, and keeps the last good list when a fetch fails or a list is refused. It keeps an append-only,
- * hash-chained audit log of the versions it applied and the entries it acted on: never content, never who asked.
+ * Schnorr + ML-DSA-65 signature (pq.ts), so the same document works as a static file and as a relay event. A hosted list
+ * is public: entries for child sexual abuse and intimate images are always blinded (a salted SHA-256 of the value), and
+ * any other entry can be. A consumer trusts only the issuers it names, applies a list only when it is for the expected
+ * id, unexpired and not older than the one in force, and keeps the last good list when a fetch fails or a list is
+ * refused. It keeps an append-only, hash-chained audit log of the versions it applied and the entries it acted on:
+ * never content, never who asked.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
@@ -14,9 +16,9 @@ import { base64 } from '@scure/base';
 import { getPublicKey, type Event } from 'nostr-tools/pure';
 import { KIND } from './kinds.ts';
 import { signHybrid, verifyHybrid, type PqKeys } from './pq.ts';
-import { tagValue } from './tags.ts';
+import { printable, tagValue } from './tags.ts';
 
-export const ENTRY_KINDS = ['account', 'event', 'sha256', 'pdq', 'host', 'address', 'region'] as const;
+export const ENTRY_KINDS = ['account', 'event', 'coordinate', 'sha256', 'pdq', 'host', 'address', 'region'] as const;
 export const ENTRY_ACTIONS = ['block', 'hide', 'refusePayment', 'geoGate'] as const;
 export const ENTRY_REASONS = ['csam', 'ncii', 'sanctions', 'copyright', 'courtOrder', 'spam'] as const;
 export const RULE_ROLES = ['client', 'gateway', 'relay', 'node', 'payment'] as const;
@@ -25,13 +27,21 @@ export type EntryAction = (typeof ENTRY_ACTIONS)[number];
 export type EntryReason = (typeof ENTRY_REASONS)[number];
 export type RuleRole = (typeof RULE_ROLES)[number];
 
+/** Reasons whose entries are always blinded, since a hosted list is public. */
+export const BLINDED_REASONS: ReadonlySet<EntryReason> = new Set(['csam', 'ncii']);
+
 export interface ListEntry {
   kind: EntryKind;
   /**
-   * 64 lowercase hex characters for `account` (a Nostr public key), `event` (an event id), `sha256` and `pdq`; a
-   * lowercase host name for `host`; the address for `address`; an ISO 3166 country or subdivision code for `region`.
+   * 64 lowercase hex characters for `account` (a Nostr public key), `event` (an event id), `sha256` and `pdq`;
+   * `<kind>:<pubkey>:<identifier>` for `coordinate`, an item that its author can replace, by author and identifier (a
+   * show's NIP-01 address, or `54:<pubkey>:<guid>` for an episode, which keeps its guid across edits); a lowercase
+   * host name for `host`; the address for `address`; an ISO 3166 country or subdivision code for `region`. When
+   * `blinded`, `blindValue` of that instead.
    */
   value: string;
+  /** The value is `blindValue(list.salt, kind, value)`, not the value itself. */
+  blinded?: true;
   /** The chain of an `address`, e.g. `algorand`. Only addresses have one. */
   chain?: string;
   action: EntryAction;
@@ -52,7 +62,10 @@ export interface ListRule {
 
 export interface List {
   id: string;
-  /** Goes up with every list issued under this id; consumers refuse a lower one. */
+  /**
+   * Goes up with every list issued under this id, shared by all of its issuers; consumers refuse a lower one, and a
+   * step of more than `LIST_LIMITS.versionStep`.
+   */
   version: number;
   issuedAt: number;
   expiresAt: number;
@@ -60,6 +73,8 @@ export interface List {
   issuer: string;
   /** `*` or the ISO 3166 country codes the list is meant for. */
   scope: string[];
+  /** 64 random hex characters for blinding, new for each list; required when any entry is blinded. */
+  salt?: string;
   entries: ListEntry[];
   /** Carried for consumers that act by jurisdiction and role; the gateway acts on entries only. */
   rules: ListRule[];
@@ -72,22 +87,33 @@ export interface TrustedIssuer {
   name?: string;
 }
 
-export const LIST_LIMITS = { bytes: 10_000_000, entries: 50_000, rules: 1_000 };
+/** `versionStep` stops a mistyped version (say, the largest safe integer) from leaving no room for the next list. */
+export const LIST_LIMITS = { bytes: 10_000_000, entries: 50_000, rules: 1_000, versionStep: 10_000_000_000 };
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const COUNTRY = /^[A-Z]{2}$/;
 const REGION = /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/;
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const COORDINATE = /^\d{1,5}:[0-9a-f]{64}:[^\u0000-\u001f\u007f]{1,256}$/;
 const CHAIN = /^[a-z0-9-]{1,32}$/;
 const ADDRESS = /^[A-Za-z0-9:_-]{1,128}$/;
 
 const time = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 const oneOf = <T extends string>(options: readonly T[], v: unknown): v is T => (options as readonly unknown[]).includes(v);
-const shown = (v: unknown) => String(v).slice(0, 40);
+const shown = (v: unknown) => printable(String(v).slice(0, 40), true);
 
-function entryProblem(x: unknown): string | undefined {
+/**
+ * A blinded value: hex SHA-256 of the UTF-8 text `fairground/blind/v1`, the list's salt (hex), the entry kind and the
+ * value, joined by newlines. Anyone with the list and a candidate value can test it; blinding only stops the list being
+ * read as a directory.
+ */
+export const blindValue = (salt: string, kind: EntryKind, value: string): string =>
+  bytesToHex(sha256(utf8ToBytes(`fairground/blind/v1\n${salt}\n${kind}\n${value}`)));
+
+/** Why a value isn't a well-formed entry, or undefined when it is. Whether it must be blinded is the list's rule. */
+export function entryProblem(x: unknown): string | undefined {
   if (!x || typeof x !== 'object') return 'an entry is not an object';
   const e = x as Record<string, unknown>;
   if (!oneOf(ENTRY_KINDS, e.kind)) return `unknown entry kind ${shown(e.kind)}`;
@@ -97,11 +123,11 @@ function entryProblem(x: unknown): string | undefined {
   if (!text(e.basis, 200)) return 'an entry has no basis';
   if (!time(e.addedAt)) return 'an entry has no time added';
   if (e.appealRef !== undefined && !text(e.appealRef, 200)) return 'an appeal reference is malformed';
-  if (e.kind === 'address') {
-    return typeof e.chain === 'string' && CHAIN.test(e.chain) && ADDRESS.test(e.value) ? undefined : 'an address entry needs a chain and an address';
-  }
-  if (e.chain !== undefined) return 'only address entries have a chain';
-  const ok = e.kind === 'host' ? HOST.test(e.value) : e.kind === 'region' ? REGION.test(e.value) : HEX64.test(e.value);
+  if (e.blinded !== undefined && e.blinded !== true) return 'blinded must be true when present';
+  if (e.kind === 'address' ? !(typeof e.chain === 'string' && CHAIN.test(e.chain)) : e.chain !== undefined) return 'only address entries have a chain, and they need one';
+  if (e.blinded) return HEX64.test(e.value) ? undefined : 'a blinded value is not a SHA-256';
+  const ok = e.kind === 'host' ? HOST.test(e.value) : e.kind === 'region' ? REGION.test(e.value) : e.kind === 'coordinate' ? COORDINATE.test(e.value)
+    : e.kind === 'address' ? ADDRESS.test(e.value) : HEX64.test(e.value);
   return ok ? undefined : `a ${e.kind} entry has a malformed value`;
 }
 
@@ -111,7 +137,10 @@ function ruleProblem(x: unknown): string | undefined {
   return place && oneOf(RULE_ROLES, r.role) && oneOf(ENTRY_ACTIONS, r.action) && time(r.effectiveFrom) ? undefined : 'a rule is malformed';
 }
 
-/** Why a value isn't a well-formed list, or undefined when it is. Unknown kinds, actions and reasons are refused. */
+/**
+ * Why a value isn't a well-formed list, or undefined when it is. Unknown kinds, actions and reasons are refused, and so
+ * is a child sexual abuse or intimate-image entry that isn't blinded.
+ */
 export function listProblem(x: unknown): string | undefined {
   if (!x || typeof x !== 'object') return 'not an object';
   const l = x as Record<string, unknown>;
@@ -120,11 +149,14 @@ export function listProblem(x: unknown): string | undefined {
   if (!time(l.issuedAt) || !time(l.expiresAt) || l.expiresAt <= l.issuedAt) return 'malformed issue or expiry time';
   if (typeof l.issuer !== 'string' || !HEX64.test(l.issuer)) return 'malformed issuer';
   if (!Array.isArray(l.scope) || !l.scope.length || !l.scope.every((s) => s === '*' || (typeof s === 'string' && COUNTRY.test(s)))) return 'malformed scope';
+  if (l.salt !== undefined && !(typeof l.salt === 'string' && HEX64.test(l.salt))) return 'malformed salt';
   if (!Array.isArray(l.entries) || l.entries.length > LIST_LIMITS.entries) return 'entries missing or too many';
   if (!Array.isArray(l.rules) || l.rules.length > LIST_LIMITS.rules) return 'rules missing or too many';
   for (const e of l.entries) {
     const problem = entryProblem(e);
     if (problem) return problem;
+    if (BLINDED_REASONS.has(e.reason) && !e.blinded) return `a ${e.reason} entry must be blinded`;
+    if (e.blinded && l.salt === undefined) return 'blinded entries need the list\'s salt';
   }
   for (const r of l.rules) {
     const problem = ruleProblem(r);
@@ -133,9 +165,20 @@ export function listProblem(x: unknown): string | undefined {
   return undefined;
 }
 
-/** Signs a list as its issuer. Throws on a list that consumers would refuse as malformed. */
+/** Only the fields an entry has, in a fixed order. */
+const entryFields = (e: ListEntry): ListEntry => (!e || typeof e !== 'object' ? e : {
+  kind: e.kind, value: e.value, ...(e.blinded !== undefined ? { blinded: e.blinded } : {}), ...(e.chain !== undefined ? { chain: e.chain } : {}),
+  action: e.action, reason: e.reason, basis: e.basis, addedAt: e.addedAt, ...(e.appealRef !== undefined ? { appealRef: e.appealRef } : {}),
+});
+
+/** Signs a list as its issuer, with only the fields a list has. Throws on a list that consumers would refuse as malformed. */
 export function signList(list: Omit<List, 'issuer'>, nostrKey: Uint8Array, pq: PqKeys): Event {
-  const full: List = { ...list, issuer: getPublicKey(nostrKey) };
+  const full: List = {
+    id: list.id, version: list.version, issuedAt: list.issuedAt, expiresAt: list.expiresAt, issuer: getPublicKey(nostrKey), scope: list.scope,
+    ...(list.salt !== undefined ? { salt: list.salt } : {}),
+    entries: Array.isArray(list.entries) ? list.entries.map(entryFields) : list.entries,
+    rules: Array.isArray(list.rules) ? list.rules.map((r) => ({ jurisdiction: r.jurisdiction, role: r.role, action: r.action, effectiveFrom: r.effectiveFrom })) : list.rules,
+  };
   const problem = listProblem(full);
   if (problem) throw new Error(`list: ${problem}`);
   const content = JSON.stringify(full);
@@ -186,27 +229,35 @@ export function checkList(doc: unknown, opts: { id: string; issuers: TrustedIssu
   return { list, hash: bytesToHex(sha256(utf8ToBytes(ev.content))) };
 }
 
-/** A short, stable id for an entry, for audit records. */
+/** A short, stable id for an entry, for audit records. For a blinded entry it covers the blinded value only. */
 export const entryId = (e: ListEntry): string =>
   bytesToHex(sha256(utf8ToBytes(JSON.stringify([e.kind, e.chain ?? '', e.value, e.action]))).slice(0, 16));
 
 export interface AppliedList {
   list: List;
   hash: string;
-  /** The first entry for this value with one of these actions, if any. */
+  /** The first entry for this value, in clear or blinded, with one of these actions, if any. */
   find(kind: EntryKind, value: string, actions: readonly EntryAction[], chain?: string): ListEntry | undefined;
 }
 
 function indexed(list: List, hash: string): AppliedList {
-  const key = (kind: string, value: string, chain = '') => `${kind}\n${chain}\n${value}`;
+  const key = (blinded: boolean, kind: string, value: string, chain = '') => `${blinded ? 'b' : 'c'}\n${kind}\n${chain}\n${value}`;
   const index = new Map<string, ListEntry[]>();
+  const blindedKinds = new Set<string>();
   for (const e of list.entries) {
-    const k = key(e.kind, e.value, e.chain);
+    const k = key(!!e.blinded, e.kind, e.value, e.chain);
     const found = index.get(k);
     if (found) found.push(e);
     else index.set(k, [e]);
+    if (e.blinded) blindedKinds.add(e.kind);
   }
-  return { list, hash, find: (kind, value, actions, chain) => index.get(key(kind, value, chain))?.find((e) => actions.includes(e.action)) };
+  const pick = (k: string, actions: readonly EntryAction[]) => index.get(k)?.find((e) => actions.includes(e.action));
+  return {
+    list,
+    hash,
+    find: (kind, value, actions, chain) => pick(key(false, kind, value, chain), actions)
+      ?? (blindedKinds.has(kind) ? pick(key(true, kind, blindValue(list.salt!, kind, value), chain), actions) : undefined),
+  };
 }
 
 export type AuditType = 'applied' | 'rejected' | 'stale' | 'unavailable' | 'action';
@@ -225,19 +276,23 @@ export interface AuditRecord {
   entry?: string;
   action?: string;
   reason?: string;
+  /** The issuer of the list applied. */
+  issuer?: string;
   /** SHA-256 over the fields above, which the next record's `prev` repeats. */
   id: string;
 }
 
 export type AuditInput = Omit<AuditRecord, 'seq' | 'prev' | 'id'>;
 
-const AUDIT_FIELDS = ['seq', 'at', 'prev', 'type', 'list', 'version', 'hash', 'entry', 'action', 'reason'] as const;
+const AUDIT_FIELDS = ['seq', 'at', 'prev', 'type', 'list', 'version', 'hash', 'entry', 'action', 'reason', 'issuer'] as const;
 const GENESIS = '0'.repeat(64);
 const recordId = (r: Omit<AuditRecord, 'id'>) => bytesToHex(sha256(utf8ToBytes(JSON.stringify(AUDIT_FIELDS.map((f) => r[f] ?? null)))));
 
 /**
  * The position of the first record that breaks the chain, or -1 when each record's id matches its fields and names
- * the record before it. A chain can't show records removed from its end: compare the last id with a copy kept elsewhere.
+ * the record before it. The chain has no key: it shows accidental damage and edits to part of a log, but whoever can
+ * write the whole file can rebuild a chain that checks out, and a chain can't show records removed from its end. Keep
+ * a copy of the latest id elsewhere to catch both.
  */
 export function auditBreak(records: AuditRecord[]): number {
   let prev = GENESIS;
@@ -251,8 +306,8 @@ export function auditBreak(records: AuditRecord[]): number {
 
 export interface AuditLog {
   append(record: AuditInput): AuditRecord;
-  /** The highest version of a list applied so far, with its hash, so a restart never goes below it. */
-  highest(list: string): { version: number; hash: string } | undefined;
+  /** The highest version of a list each issuer had applied, with its hash, so a restart never goes below it. */
+  highest(list: string, issuer: string): { version: number; hash: string } | undefined;
   /** The latest records, oldest first; at most 1,000 are kept in memory. */
   recent(): readonly AuditRecord[];
 }
@@ -273,7 +328,8 @@ export function createAuditLog(opts: { existing?: string; write?: (line: string)
   if (broken >= 0) throw new Error(`audit log: record ${broken + 1} does not chain to the one before`);
   const highest = new Map<string, { version: number; hash: string }>();
   const note = (r: AuditRecord) => {
-    if (r.type === 'applied' && r.version !== undefined && r.hash && r.version >= (highest.get(r.list)?.version ?? 0)) highest.set(r.list, { version: r.version, hash: r.hash });
+    const key = `${r.list}\n${r.issuer}`;
+    if (r.type === 'applied' && r.issuer && r.version !== undefined && r.hash && r.version >= (highest.get(key)?.version ?? 0)) highest.set(key, { version: r.version, hash: r.hash });
   };
   records.forEach(note);
   const recent = records.slice(-1000);
@@ -282,7 +338,7 @@ export function createAuditLog(opts: { existing?: string; write?: (line: string)
     append(input) {
       const fields = {
         seq: (last?.seq ?? 0) + 1, at: input.at, prev: last?.id ?? GENESIS, type: input.type, list: input.list,
-        version: input.version, hash: input.hash, entry: input.entry, action: input.action, reason: input.reason,
+        version: input.version, hash: input.hash, entry: input.entry, action: input.action, reason: input.reason, issuer: input.issuer,
       };
       const record: AuditRecord = { ...fields, id: recordId(fields) };
       opts.write?.(JSON.stringify(record));
@@ -292,7 +348,7 @@ export function createAuditLog(opts: { existing?: string; write?: (line: string)
       note(record);
       return record;
     },
-    highest: (list) => highest.get(list),
+    highest: (list, issuer) => highest.get(`${list}\n${issuer}`),
     recent: () => recent,
   };
 }
@@ -301,7 +357,7 @@ export interface ListSourceOptions {
   /** The list id this consumer applies; a list signed for another id is refused. */
   id: string;
   issuers: TrustedIssuer[];
-  /** Where newer versions are fetched from. */
+  /** Where newer versions are fetched from: https, or http on this machine only (for tests). Redirects are refused. */
   url?: string;
   /** A signed list shipped with the deployment (the event or its JSON), in force from the start if it checks out. */
   bundled?: unknown;
@@ -312,7 +368,10 @@ export interface ListSourceOptions {
    * what the list governs; `serve` serves it. Either way it is logged, at most once a minute.
    */
   whenUnavailable?: 'refuse' | 'serve';
-  /** Where applied versions, refusals and actions are recorded. */
+  /**
+   * Where applied versions, refusals and actions are recorded. Without one, a restart forgets the highest version
+   * applied, so an older list that hasn't expired can be applied again: keep expiry short.
+   */
   audit?: AuditLog;
   /** Where problems are reported (default `console.warn`). */
   log?: (message: string) => void;
@@ -335,6 +394,25 @@ export interface ListSource {
 }
 
 const FETCH_TIMEOUT_MS = 5000;
+
+/** Why a list URL isn't allowed: https anywhere, http only on this machine, and no credentials. */
+export function listUrlProblem(url: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return 'the list URL is not a URL';
+  }
+  if (u.username || u.password) return 'the list URL has credentials in it';
+  if (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))) return undefined;
+  return 'the list URL must be https (http only on this machine, for tests)';
+}
+
+/** The URL without its query or fragment, for logs. */
+const forLogs = (url: string) => {
+  const u = new URL(url);
+  return `${u.origin}${u.pathname}`;
+};
 
 async function readCapped(res: Response, max: number): Promise<string> {
   const reader = res.body?.getReader();
@@ -362,14 +440,16 @@ async function readCapped(res: Response, max: number): Promise<string> {
 
 /**
  * Keeps a signed list in force: the bundled one at the start, then newer versions from `url`. A list that is
- * malformed, from an untrusted issuer, badly signed, for another id, expired, older than the one in force, or a
- * different list under the same version is refused, logged and recorded, and the last good list stays in force. So
- * does a failed fetch. A list that expires while no newer one can be loaded stays in force (it only ever blocks),
- * logged once an hour. The highest version in the audit log is the floor after a restart.
+ * malformed, from an untrusted issuer, badly signed, for another id, expired, older than the one in force, a step too
+ * far above it, or a different list under the same version is refused, logged and recorded, and the last good list
+ * stays in force. So does a failed fetch. A list that expires while no newer one can be loaded stays in force (it only
+ * ever blocks), logged once an hour. After a restart, the floor is the highest version the audit log shows any issuer
+ * still trusted applied; dropping an issuer drops its floor. A URL that `listUrlProblem` refuses is logged and never
+ * fetched.
  */
 export function createListSource(opts: ListSourceOptions): ListSource {
   const clock = opts.now ?? (() => Math.floor(Date.now() / 1000));
-  const log = opts.log ?? ((message: string) => console.warn(message));
+  const log = (message: string) => (opts.log ?? console.warn)(printable(message, true));
   const fetchImpl = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const every = opts.refreshSeconds ?? 300;
   const refuses = opts.whenUnavailable !== 'serve';
@@ -388,7 +468,13 @@ export function createListSource(opts: ListSourceOptions): ListSource {
       log(`blocklist ${opts.id}: the audit log could not be written (${e instanceof Error ? e.message : String(e)})`);
     }
   };
-  const floor = opts.audit?.highest(opts.id);
+  const urlProblem = opts.url === undefined ? undefined : listUrlProblem(opts.url);
+  if (urlProblem) log(`blocklist ${opts.id}: ${urlProblem}, so it is never fetched`);
+  const where = opts.url && !urlProblem ? forLogs(opts.url) : 'the list URL';
+  if (!opts.audit) log(`blocklist ${opts.id}: no audit log, so a restart forgets the highest version applied and an older unexpired list could be applied again; keep lists short-lived`);
+  const floor = opts.issuers
+    .map((i) => opts.audit?.highest(opts.id, i.pubkey))
+    .reduce<{ version: number; hash: string } | undefined>((a, b) => (b && (!a || b.version > a.version) ? b : a), undefined);
   let current: AppliedList | undefined;
   let lastAttempt = -Infinity;
   let inflight: Promise<void> | undefined;
@@ -409,26 +495,27 @@ export function createListSource(opts: ListSourceOptions): ListSource {
       if (hash !== have.hash) return refuse('conflict', `a different list with version ${list.version}`, from, list.version);
       if (current) return;
     }
+    if (list.version > (have?.version ?? 0) + LIST_LIMITS.versionStep) return refuse('jump', `version ${list.version} is too far above ${have?.version ?? 0}`, from, list.version);
     current = indexed(list, hash);
     log(`blocklist ${opts.id}: applied version ${list.version} from ${from} (${list.entries.length} entries)`);
-    record({ type: 'applied', version: list.version, hash });
+    record({ type: 'applied', version: list.version, hash, issuer: list.issuer });
   }
 
   async function refresh(): Promise<void> {
-    if (!opts.url) return;
+    if (!opts.url || urlProblem) return;
     lastAttempt = clock();
     let body: string;
     try {
-      const res = await fetchImpl(opts.url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      const res = await fetchImpl(opts.url, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (!res.ok) {
         await res.body?.cancel().catch(() => undefined);
         throw new Error(`HTTP ${res.status}`);
       }
       body = await readCapped(res, LIST_LIMITS.bytes);
     } catch (e) {
-      return refuse('fetch', e instanceof Error ? e.message : String(e), opts.url);
+      return refuse('fetch', (e instanceof Error ? e.message : String(e)).split(opts.url).join(where), where);
     }
-    offer(body, opts.url);
+    offer(body, where);
   }
 
   if (opts.bundled !== undefined) offer(opts.bundled, 'the bundled file');
@@ -438,7 +525,7 @@ export function createListSource(opts: ListSourceOptions): ListSource {
       const t = clock();
       if (opts.url && !inflight && t - lastAttempt >= (current ? every : 30)) {
         inflight = refresh()
-          .catch((e) => refuse('error', e instanceof Error ? e.message : String(e), opts.url!))
+          .catch((e) => refuse('error', e instanceof Error ? e.message : String(e), where))
           .finally(() => {
             inflight = undefined;
           });

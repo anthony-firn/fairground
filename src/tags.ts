@@ -10,6 +10,15 @@ export const markedEvent = (ev: Pick<Event, 'tags'>, marker: string): string | u
 
 export const now = (): number => Math.floor(Date.now() / 1000);
 
+/** C0 and C1 controls (but tab and newline) and bidirectional overrides, which can rewrite a terminal or a log viewer. */
+const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
+/** Text with control characters replaced by `?`, safe to print to a terminal; `oneLine` also turns newlines into spaces. */
+export const printable = (s: string, oneLine = false): string => {
+  const safe = s.replace(CONTROL_CHARS, '?');
+  return oneLine ? safe.replace(/[\n\t]/g, ' ') : safe;
+};
+
 /**
  * An https: URL that parses, with a host: the only kind of media, link or recording URL Fairground uses; a tag from a
  * relay may hold anything. Parsed with new URL rather than URL.canParse, which the iOS 15 and 16 web views the app

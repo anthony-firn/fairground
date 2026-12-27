@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -11,7 +13,7 @@ import { createGateway } from '../src/gateway.ts';
 import { authHeader } from '../src/httpauth.ts';
 import { KIND } from '../src/kinds.ts';
 import {
-  auditBreak, checkList, createAuditLog, createListSource, entryId, signList,
+  auditBreak, blindValue, checkList, createAuditLog, createListSource, entryId, entryProblem, LIST_LIMITS, listUrlProblem, signList,
   type AuditRecord, type List, type ListEntry, type ListSourceOptions, type TrustedIssuer,
 } from '../src/lawful.ts';
 import { signHybrid } from '../src/pq.ts';
@@ -28,7 +30,11 @@ const stranger = actor();
 const creator = actor();
 const trusted: TrustedIssuer = { pubkey: issuer.pubkey, pqKey: base64.encode(issuer.pq.publicKey) };
 const entry = (kind: ListEntry['kind'], value: string, over: Partial<ListEntry> = {}): ListEntry =>
-  ({ kind, value, action: 'block', reason: 'ncii', basis: 'notice 2026-0001', addedAt: T0, ...over });
+  ({ kind, value, action: 'block', reason: 'courtOrder', basis: 'notice 2026-0001', addedAt: T0, ...over });
+const SALT = 'a5'.repeat(32);
+/** An entry as the signing tool blinds it: a salted hash of the value, never the value. */
+const blinded = (kind: ListEntry['kind'], value: string, over: Partial<ListEntry> = {}): ListEntry =>
+  entry(kind, blindValue(SALT, kind, value), { reason: 'csam', blinded: true, ...over });
 
 function draft(version: number, entries: ListEntry[] = [], over: Partial<List> = {}): Omit<List, 'issuer'> {
   return { id: ID, version, issuedAt: T0 + version, expiresAt: T0 + 30 * DAY, scope: ['*'], entries, rules: [], ...over };
@@ -276,10 +282,10 @@ test('signed requests from an account on the list are refused, like the blocked 
     };
     const refused = await order(member);
     assert.equal(refused.status, 403);
-    assert.match((await refused.json()).error, /can’t use this gateway/);
+    assert.match((await refused.json()).error, /can't use this gateway/);
     const other = await order(creator);
     assert.notEqual(other.status, 403, 'other members get through');
-    assert.doesNotMatch((await other.json()).error ?? '', /can’t use this gateway/);
+    assert.doesNotMatch((await other.json()).error ?? '', /can't use this gateway/);
   } finally {
     await relay.close();
   }
@@ -294,7 +300,14 @@ test('the signing tool takes the key from a file or the environment at run time,
     assert.throws(() => listTool(['keygen', keyFile]), /EEXIST/, 'an existing key is never replaced');
     const toolIssuer = JSON.parse(issuerJson) as TrustedIssuer;
     writeFileSync(path.join(dir, 'issuer-public.json'), issuerJson);
-    writeFileSync(path.join(dir, 'list.json'), JSON.stringify({ id: ID, version: 7, entries: [{ kind: 'account', value: creator.pubkey, action: 'block', reason: 'csam', basis: '18 USC 2258A' }] }));
+    writeFileSync(path.join(dir, 'list.json'), JSON.stringify({
+      id: ID, version: 7, internal: 'not for the list',
+      entries: [
+        { kind: 'account', value: creator.pubkey, action: 'block', reason: 'csam', basis: '18 USC 2258A', reporter: 'a private note' },
+        { kind: 'event', value: 'cd'.repeat(32), action: 'hide', reason: 'copyright', basis: 'notice 2026-0002' },
+        { kind: 'host', value: 'files.example', action: 'block', reason: 'spam', basis: 'abuse report 12', blind: true },
+      ],
+    }));
 
     const fromFile = listTool(['sign', path.join(dir, 'list.json'), '--key', keyFile], {}, T0);
     const checked = checkList(fromFile, { id: ID, issuers: [toolIssuer], now: T0 + DAY });
@@ -302,14 +315,178 @@ test('the signing tool takes the key from a file or the environment at run time,
     assert.equal(checked.list.version, 7);
     assert.equal(checked.list.expiresAt, T0 + 30 * DAY, 'lists last 30 days unless they say otherwise');
     assert.equal(checked.list.entries[0].addedAt, T0);
+    // A hosted list is public: child abuse entries, and any marked blind, carry a salted hash, never the value.
+    assert.ok(!fromFile.includes(creator.pubkey) && !fromFile.includes('files.example'), 'blinded values are not in the signed list');
+    assert.deepEqual(checked.list.entries.map((e) => !!e.blinded), [true, false, true]);
+    assert.match(checked.list.salt ?? '', /^[0-9a-f]{64}$/);
+    assert.equal(checked.list.entries[0].value, blindValue(checked.list.salt!, 'account', creator.pubkey));
+    for (const extra of ['internal', 'reporter', 'a private note', 'blind"']) assert.ok(!fromFile.includes(extra), `only known fields are signed (${extra})`);
 
     const fromEnv = listTool(['sign', path.join(dir, 'list.json')], { FAIRGROUND_LIST_KEY: readFileSync(keyFile, 'utf8') }, T0);
     writeFileSync(path.join(dir, 'signed.json'), fromEnv);
-    assert.match(listTool(['check', path.join(dir, 'signed.json'), path.join(dir, 'issuer-public.json'), ID], {}, T0 + DAY), /^ok: fairground-gateway version 7, 1 entries/);
+    assert.match(listTool(['check', path.join(dir, 'signed.json'), path.join(dir, 'issuer-public.json'), ID], {}, T0 + DAY), /^ok: fairground-gateway version 7, 3 entries \(2 blinded\)/);
     assert.throws(() => listTool(['check', path.join(dir, 'signed.json'), path.join(dir, 'issuer-public.json'), ID], {}, T0 + 31 * DAY), /refused \(expired\)/);
     assert.throws(() => listTool(['sign', path.join(dir, 'list.json')], {}), /FAIRGROUND_LIST_KEY/);
+    writeFileSync(path.join(dir, 'bad.json'), JSON.stringify({ id: ID, version: 8, entries: [{ kind: 'account', value: 'not-hex', action: 'block', reason: 'csam', basis: 'x' }] }));
+    assert.throws(() => listTool(['sign', path.join(dir, 'bad.json'), '--key', keyFile], {}, T0), /entry 1: a account entry has a malformed value/, 'values are checked before they are blinded');
     assert.ok(!fromFile.includes(JSON.parse(readFileSync(keyFile, 'utf8')).nostrKey), 'the signed list holds no secret');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('blinded entries: child abuse and intimate-image entries must be blinded, and the gateway matches them by hashing what it was asked for', async () => {
+  assert.throws(() => signList(draft(1, [entry('account', creator.pubkey, { reason: 'csam' })]), issuer.nostrKey, issuer.pq), /csam entry must be blinded/);
+  assert.throws(() => signList(draft(1, [entry('event', ep1.id, { reason: 'ncii' })]), issuer.nostrKey, issuer.pq), /ncii entry must be blinded/);
+  assert.throws(() => signList(draft(1, [blinded('account', creator.pubkey)]), issuer.nostrKey, issuer.pq), /salt/, 'blinded entries need the salt in the signed list');
+  assert.throws(() => signList(draft(1, [], { salt: 'short' }), issuer.nostrKey, issuer.pq), /malformed salt/);
+  assert.throws(() => signList(draft(1, [{ ...blinded('account', creator.pubkey), value: 'not-a-hash' }], { salt: SALT }), issuer.nostrKey, issuer.pq), /not a SHA-256/);
+  const list = signed(1, [blinded('account', creator.pubkey), blinded('host', 'files.example', { reason: 'spam' })], { salt: SALT });
+  assert.ok(!list.content.includes(creator.pubkey), 'the list never shows the account');
+  const source = createListSource({ id: ID, issuers: [trusted], bundled: list, now: () => T0 + DAY, log: () => undefined });
+  const applied = (await source.ready())!;
+  assert.equal(applied.find('account', creator.pubkey, ['block'])?.reason, 'csam');
+  assert.equal(applied.find('host', 'files.example', ['block'])?.reason, 'spam');
+  assert.equal(applied.find('account', stranger.pubkey, ['block']), undefined);
+  assert.equal(applied.find('event', creator.pubkey, ['block']), undefined, 'the kind is part of the hash');
+  assert.notEqual(blindValue('b6'.repeat(32), 'account', creator.pubkey), blindValue(SALT, 'account', creator.pubkey), 'each list has its own salt');
+});
+
+test('a show or episode can be taken down by author and identifier, so an edit with a new event id stays down', async () => {
+  const relay = await startDevRelay(7805);
+  try {
+    relay.events.push(show, ep1, ep2, creator.binding);
+    const base = { id: ID, issuers: [trusted], log: () => undefined };
+    const gateway = (doc: Event) => createGateway({ relays: [relay.url], base: '/fg', appUrl: 'https://app.test/', now: () => T0 + DAY, cacheSeconds: 0, blocklist: { ...base, bundled: doc } });
+    const feedUrl = `https://gw.test/fg/podcast/${npubEncode(creator.pubkey)}/list-show.xml`;
+    const episodeTwo = `54:${creator.pubkey}:ep-2`;
+    const gw = gateway(signed(1, [blinded('coordinate', episodeTwo)], { salt: SALT }));
+    const feed = await (await gw(new Request(feedUrl))).text();
+    assert.match(feed, /Episode 1/);
+    assert.doesNotMatch(feed, /Episode 2/, 'a blinded coordinate entry takes the episode down');
+    relay.events.push(createPodcastEpisode(creator.nostrKey, {
+      show: parseShow(show)!.address, guid: 'ep-2', title: 'Episode 2 again', description: 'Edited', episode: 2,
+      audio: { url: 'https://files.test/ep-2b.mp3', type: 'audio/mpeg', size: 1000, duration: 60 }, created_at: T0 + 50,
+    }));
+    assert.doesNotMatch(await (await gw(new Request(feedUrl))).text(), /Episode 2/, 'an edit, with a new event id, stays down');
+    assert.equal((await gw(new Request(`https://gw.test/fg/podcast/${npubEncode(creator.pubkey)}/list-show/ep-2.mp3`))).status, 404);
+    assert.equal((await gateway(signed(1, [entry('coordinate', parseShow(show)!.address)]))(new Request(feedUrl))).status, 404, 'a show by its address');
+    assert.equal((await gateway(signed(1, [blinded('account', creator.pubkey)], { salt: SALT }))(new Request(feedUrl))).status, 404, 'a blinded account');
+  } finally {
+    await relay.close();
+  }
+});
+
+test('the version floor is kept per issuer and a version far above the last is refused (reviewer finding)', async () => {
+  const second = actor();
+  const both = [trusted, { pubkey: second.pubkey, pqKey: base64.encode(second.pq.publicKey) }];
+  const logs: string[] = [];
+  const typo = createListSource({ id: ID, issuers: both, bundled: signed(Number.MAX_SAFE_INTEGER, [], { issuedAt: T0 + 1 }, second), now: () => T0 + DAY, log: (m) => logs.push(m) });
+  assert.equal(await typo.ready(), undefined, 'the largest safe integer would leave no room for the next list');
+  assert.match(logs.join('\n'), /jump: version 9007199254740991 is too far above 0/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'fg-audit-'));
+  try {
+    const file = path.join(dir, 'audit.jsonl');
+    const high = createListSource({ id: ID, issuers: both, bundled: signed(1000, [], {}, second), now: () => T0 + DAY, log: () => undefined, audit: fileAuditLog(file) });
+    assert.equal((await high.ready())?.list.version, 1000);
+    const whileTrusted = createListSource({ id: ID, issuers: both, bundled: signed(5), now: () => T0 + DAY, log: () => undefined, audit: fileAuditLog(file) });
+    assert.equal(await whileTrusted.ready(), undefined, 'while the second issuer is trusted, its version is the floor');
+    const dropped = createListSource({ id: ID, issuers: [trusted], bundled: signed(5), now: () => T0 + DAY, log: () => undefined, audit: fileAuditLog(file) });
+    assert.equal((await dropped.ready())?.list.version, 5, 'an issuer no longer trusted no longer sets the floor');
+    const jump = createListSource({ id: ID, issuers: [trusted], bundled: signed(5 + LIST_LIMITS.versionStep + 1, [], { issuedAt: T0 + 6 }), now: () => T0 + DAY, log: () => undefined, audit: fileAuditLog(file) });
+    assert.equal(await jump.ready(), undefined, 'a step of more than versionStep is refused');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('list URLs must be https (http only on this machine), redirects are refused, and the query never reaches the logs (reviewer finding)', async () => {
+  const calls: RequestInit[] = [];
+  const logs: string[] = [];
+  const serving = (doc: unknown) => (async (_url: string, init: RequestInit) => {
+    calls.push(init);
+    if (doc instanceof Error) throw doc;
+    return new Response(JSON.stringify(doc));
+  }) as unknown as typeof fetch;
+  const plain = createListSource({ id: ID, issuers: [trusted], url: 'http://lists.example/list.json', fetch: serving(signed(1)), now: () => T0 + DAY, log: (m) => logs.push(m) });
+  assert.equal(await plain.ready(), undefined);
+  assert.equal(calls.length, 0, 'a plain http URL elsewhere is never fetched');
+  assert.match(logs.join('\n'), /must be https/);
+  assert.match(listUrlProblem('https://user:pw@lists.example/l.json') ?? '', /credentials/);
+  assert.equal(listUrlProblem('http://127.0.0.1:8080/l.json'), undefined, 'tests can serve a list on this machine');
+
+  logs.length = 0;
+  const secret = 'https://lists.example/list.json?token=SECRET123';
+  const good = createListSource({ id: ID, issuers: [trusted], url: secret, fetch: serving(signed(1)), now: () => T0 + DAY, log: (m) => logs.push(m) });
+  assert.equal((await good.ready())?.list.version, 1);
+  assert.equal(calls[0].redirect, 'error', 'a redirect fails the fetch instead of being followed');
+  const failing = createListSource({ id: ID, issuers: [trusted], url: secret, fetch: serving(new Error(`could not reach ${secret}`)), now: () => T0 + DAY, log: (m) => logs.push(m) });
+  await failing.ready();
+  assert.match(logs.join('\n'), /from https:\/\/lists\.example\/list\.json/);
+  assert.ok(!logs.join('\n').includes('SECRET123'), 'the query is kept out of the logs');
+});
+
+test('a list host that sends a partial body and then hangs is cut off after 5 seconds (reviewer finding)', async () => {
+  const sockets = new Set<Socket>();
+  const server: Server = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.write('{"kind":33481,');
+  });
+  server.on('connection', (s) => sockets.add(s));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const { port } = server.address() as { port: number };
+    const logs: string[] = [];
+    const source = createListSource({ id: ID, issuers: [trusted], url: `http://127.0.0.1:${port}/l.json`, log: (m) => logs.push(m) });
+    const started = Date.now();
+    assert.equal(await source.ready(), undefined);
+    const ms = Date.now() - started;
+    assert.ok(ms >= 4500 && ms < 8000, `took ${ms} ms`);
+    assert.match(logs.join('\n'), /refused the list from http:\/\/127\.0\.0\.1:\d+\/l\.json \(fetch/);
+  } finally {
+    for (const s of sockets) s.destroy();
+    server.close();
+  }
+});
+
+test('without an audit log, a restart forgets the floor, and the source says so (reviewer finding)', async () => {
+  const logs: string[] = [];
+  const first = createListSource({ id: ID, issuers: [trusted], bundled: signed(2), now: () => T0 + DAY, log: (m) => logs.push(m) });
+  assert.equal((await first.ready())?.list.version, 2);
+  assert.match(logs.join('\n'), /no audit log, so a restart forgets the highest version applied .* keep lists short-lived/);
+  // Documented, not prevented: a restarted source without a log takes an older list that hasn't expired.
+  const restarted = createListSource({ id: ID, issuers: [trusted], bundled: signed(1), now: () => T0 + DAY, log: () => undefined });
+  assert.equal((await restarted.ready())?.list.version, 1);
+});
+
+test('a last audit line cut short by a crash is dropped and logged, and the log carries on (reviewer finding)', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fg-audit-'));
+  try {
+    const file = path.join(dir, 'audit.jsonl');
+    fileAuditLog(file).append({ at: T0, type: 'applied', list: ID, version: 1, hash: '00'.repeat(32), issuer: issuer.pubkey });
+    appendFileSync(file, '{"seq":2,"at":17900');
+    const logs: string[] = [];
+    const log = fileAuditLog(file, (m) => logs.push(m));
+    assert.match(logs.join('\n'), /last line was cut short \(19 characters\) and is dropped/);
+    assert.equal(log.highest(ID, issuer.pubkey)?.version, 1);
+    log.append({ at: T0 + 1, type: 'applied', list: ID, version: 2, hash: '11'.repeat(32), issuer: issuer.pubkey });
+    const records = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as AuditRecord);
+    assert.equal(records.length, 2);
+    assert.equal(auditBreak(records), -1, 'the chain carries on from the last whole record');
+
+    // A whole record that lost only its newline is kept.
+    writeFileSync(file, readFileSync(file, 'utf8').trimEnd());
+    assert.equal(fileAuditLog(file).highest(ID, issuer.pubkey)?.version, 2);
+    assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('host values that would make a regex backtrack are checked quickly (reviewer finding)', () => {
+  const hostile = `${`${'a-'.repeat(30)}a.`.repeat(4)}!`;
+  const started = performance.now();
+  for (let i = 0; i < 1000; i++) assert.match(entryProblem(entry('host', hostile)) ?? '', /malformed value/);
+  assert.ok(performance.now() - started < 2000);
 });

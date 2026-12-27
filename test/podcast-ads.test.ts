@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { npubEncode } from 'nostr-tools/nip19';
 import { randomBytes } from '@noble/hashes/utils.js';
+import { base64 } from '@scure/base';
 import { finalizeEvent, generateSecretKey, getPublicKey, type Event } from 'nostr-tools/pure';
 import {
   breaksFor,
@@ -34,6 +35,7 @@ import {
   renderRss,
 } from '../src/podcast.ts';
 import { KIND } from '../src/kinds.ts';
+import { blindValue, signList } from '../src/lawful.ts';
 import { keyLookup } from '../src/pq.ts';
 import { FIXED_INDEX, parseUsd } from '../src/pricing.ts';
 import { encodeAddress, RAIL } from '../src/rails/algorand.ts';
@@ -516,3 +518,31 @@ test('the gateway serves feeds, redirects plain downloads, and stitches reads in
   }
 });
 
+
+test('a taken-down advertiser\'s reads are not stitched in, whether blocked by setting or by the signed list', async () => {
+  const relay = await startDevRelay(7806);
+  try {
+    const { offer, acceptance } = deal();
+    relay.events.push(show, episodeEvent, offer, acceptance, placementFor(acceptance), brand.binding, creator.binding);
+    const enclosure = `https://gw.test/fg/podcast/${npubEncode(creator.pubkey)}/test-show/ep-1.mp3`;
+    const gateway = (over: Partial<Parameters<typeof createGateway>[0]>) =>
+      createGateway({ relays: [relay.url], base: '/fg', appUrl: 'https://app.test/', fetch: fileFetch, now: () => T0 + DAY, cacheSeconds: 0, ...over });
+    const stitched = await gateway({})(new Request(enclosure, { method: 'HEAD' }));
+    assert.equal(stitched.headers.get('X-Fairground-Ads'), '2', 'the read plays before the takedown');
+
+    const plain = await gateway({ blocked: [brand.pubkey] })(new Request(enclosure));
+    assert.equal(plain.status, 302, 'with the advertiser blocked, the download goes straight to the creator\'s file');
+    assert.equal(plain.headers.get('Location'), 'https://files.test/episode.mp3');
+
+    const salt = 'c3'.repeat(32);
+    const list = signList({
+      id: 'gw', version: 1, issuedAt: T0, expiresAt: T0 + 30 * DAY, scope: ['*'], salt, rules: [],
+      entries: [{ kind: 'account', value: blindValue(salt, 'account', brand.pubkey), blinded: true, action: 'block', reason: 'sanctions', basis: 'test', addedAt: T0 }],
+    }, stranger.nostrKey, stranger.pq);
+    const issuers = [{ pubkey: stranger.pubkey, pqKey: base64.encode(stranger.pq.publicKey) }];
+    const listed = await gateway({ blocklist: { id: 'gw', issuers, bundled: fromRelay(list), log: () => undefined } })(new Request(enclosure));
+    assert.equal(listed.status, 302, 'a blinded account entry for the advertiser keeps its reads out');
+  } finally {
+    await relay.close();
+  }
+});

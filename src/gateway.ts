@@ -42,7 +42,9 @@ export interface GatewayOptions {
   blocked?: string[];
   /**
    * A signed blocklist (lawful.ts) that adds to `blocked` and changes without a redeploy: its `account` entries work
-   * like `blocked`, and its `event` entries take down a show or an episode. Off unless set.
+   * like `blocked`, and its `event` and `coordinate` entries take down a show or an episode (by event id, or by author and
+   * identifier, which survive an edit). Off unless set. While it is set and no list is in force, requests it governs
+   * are refused (`whenUnavailable: 'refuse'`, the default) and `/health` shows `blocklist: null`.
    */
   blocklist?: ListSourceOptions;
   /** Buying and selling through Meld (ramp.ts). Off unless approved routes and credentials are configured. */
@@ -411,10 +413,10 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
 
   const listSource = opts.blocklist && lawful().then((m) => m.createListSource({ fetch: fetchImpl, now: clock, ...opts.blocklist! }));
   /**
-   * Whether an account or event is taken down: in `blocked`, or listed to block or hide in the signed blocklist.
-   * Undefined when a blocklist is configured, none is in force, and the gateway is set to refuse then.
+   * Whether an account, event or coordinate is taken down: in `blocked`, or listed to block or hide in the signed
+   * blocklist. Undefined when a blocklist is configured, none is in force, and the gateway is set to refuse then.
    */
-  async function takedowns(): Promise<((kind: 'account' | 'event', value: string) => boolean) | undefined> {
+  async function takedowns(): Promise<((kind: 'account' | 'event' | 'coordinate', value: string) => boolean) | undefined> {
     const source = await listSource;
     const current = await source?.ready();
     if (source && !current) {
@@ -437,7 +439,7 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     if (!membersFrom(await q({ kinds: [KIND.pqBinding], authors: [auth.pubkey] })).has(auth.pubkey)) return reply({ error: 'not a Fairground account' }, 403);
     const takenDown = await takedowns();
     if (!takenDown) return reply({ error: BLOCKLIST_DOWN }, 503);
-    if (takenDown('account', auth.pubkey)) return reply({ error: 'this account can’t use this gateway' }, 403);
+    if (takenDown('account', auth.pubkey)) return reply({ error: "this account can't use this gateway" }, 403);
     return auth.pubkey;
   }
 
@@ -535,8 +537,8 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     if (!takenDown) return new Response(`${BLOCKLIST_DOWN}\n`, { status: 503, headers: { ...cors, 'Content-Type': 'text/plain', 'Retry-After': '60' } });
     if (takenDown('account', creator)) return notFound('show');
     const data = await cached(creator, slug);
-    if (!data || takenDown('event', data.show.event.id)) return notFound('show');
-    const episodes = data.episodes.filter((e) => !takenDown('event', e.event.id));
+    if (!data || takenDown('event', data.show.event.id) || takenDown('coordinate', data.show.address)) return notFound('show');
+    const episodes = data.episodes.filter((e) => !takenDown('event', e.event.id) && !takenDown('coordinate', `54:${creator}:${e.guid}`));
     const origin = `${url.protocol}//${url.host}`;
     const showPath = `${origin}${base}/podcast/${npubEncode(creator)}/${slug}`;
 
@@ -560,9 +562,11 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     }
     const episode = episodes.find((e) => e.guid === guid);
     if (!episode) return notFound('episode');
-    const breaks = !data.placements.length ? [] : (await ads()).breaksFor(
+    // A taken-down advertiser's reads aren't stitched in, nor a taken-down placement.
+    const placements = data.placements.filter((p) => !takenDown('account', p.advertiser) && !takenDown('event', p.event.id));
+    const breaks = !placements.length ? [] : (await ads()).breaksFor(
       { creator, kind: 'audio', show: data.show.address, duration: episode.audio.duration, marks: episode.breaks ?? [] },
-      data.placements,
+      placements,
       { now: clock(), acceptances: data.acceptances, approvals: data.approvals, pqKeyOf: (await pq()).keyLookup(data.bindings) },
     );
     const segments = stitchPlan(episode, breaks);
