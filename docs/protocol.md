@@ -28,6 +28,7 @@ collide with the [NIP registry](https://github.com/nostr-protocol/nips#event-kin
 | 33479 | Ad campaign (addressable) | Advertiser |
 | 33480 | Ad placement (addressable, `d` = acceptance id) | Creator (hybrid optional) |
 | 3481 | Read approval | Advertiser (hybrid) |
+| 33481 | Lawful-connections list (addressable, `d` = list id) | List issuer (hybrid) |
 
 Amounts are decimal strings of integer micro-dollars (`500000000` is $500). Periods are `YYYY-MM`. Times are Unix seconds.
 
@@ -586,6 +587,49 @@ Credentials from anyone else don't count. Expired ones are ignored.
 
 `["e", <id>, <reason>]` and `["p", <pubkey>, <reason>]`. Clients hide reported accounts for the reporter. They may use
 other people's reports as one signal, but never alone, since reports can be weaponised.
+
+### Private reports
+
+A client built with the moderators' key also sends each report to that key as a private NIP-17 message (kind 14,
+sealed and gift-wrapped), with readable text in the content and the report in a `fairground` tag:
+
+```
+{"type": "fairground/report", "reason": <reason>, "target": {"pubkey": <hex>, "event"?: {"id": <hex>, "kind": <n>},
+ "messages"?: [{"text": <string>, "at": <unix>}]}, "note"?: <string>}
+```
+
+`reason` is one of `csam`, `ncii`, `illegal`, `spam`, `impersonation`, `nudity`, `profanity`, `malware`, `other`.
+`csam` and `ncii` reports are never published as kind 1984 events. `messages` (at most 10, 5,000 characters each)
+carries the private messages reported, since they have no public copy. The inbox ignores a report whose rumor's `p` tag
+isn't its own key, and gives each report a ticket due 48 hours after the earlier of when it first saw it and the
+rumor's `created_at`.
+
+## Lawful-connections list (33481)
+
+```
+content: JSON list
+tags: [["d", <list id>], ["pq", "ml-dsa-65", <sig>]]
+created_at: the list's issuedAt
+```
+
+The list: `id`, `version` (a positive integer that only goes up), `issuedAt`, `expiresAt`, `issuer` (the signing
+Nostr key, hex), `scope` (`*` or ISO 3166 country codes), `entries` and `rules`. Each entry has `kind` (`account`,
+`event`, `sha256`, `pdq`, `host`, `address` with a `chain`, or `region`), `value`, `action` (`block`, `hide`,
+`refusePayment`, `geoGate`), `reason` (`csam`, `ncii`, `sanctions`, `copyright`, `courtOrder`, `spam`), `basis` (the
+notice or law, never personal data), `addedAt` and optionally `appealRef`. Each rule has `jurisdiction`, `role`
+(`client`, `gateway`, `relay`, `node`, `payment`), `action` and `effectiveFrom`.
+
+A consumer applies a list only when all of these hold:
+
+- The event is hybrid-signed by an issuer the consumer trusts, both signatures checked against keys pinned in its
+  settings.
+- The content is a well-formed list naming that issuer, with the event's `d` tag and `created_at`. Unknown kinds,
+  actions and reasons make the list malformed.
+- The list has the id the consumer expects and hasn't expired.
+- Its version is higher than the one in force, or the same version with the same content (by SHA-256).
+
+Otherwise the consumer keeps the list in force. The same document is served as a static file. The gateway acts on
+`account` and `event` entries with `block` or `hide`; other consumers will use the rest.
 
 ## Rails
 

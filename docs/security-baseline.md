@@ -181,6 +181,44 @@ Known limits found in review and not fixed:
   URL; an audio post's `hls` and image; a listing's store (`a`) tag. An acceptance's embedded offer counts only when
   it is a well-formed event whose hash is the id its `offer` marker names (`acceptedOffer` in `src/sponsorship.ts`).
 
+## December 27, 2026: private reports and a signed gateway blocklist (both off by default)
+
+Neither changes anything until the operator configures it (README, Operations).
+
+- Private reports (`src/reports.ts`, `app/src/lib/safety.ts`, `tools/report-inbox.ts`). With the app built with
+  `VITE_REPORT_INBOX`, every report goes to that key as a NIP-17 private message (NIP-44 encryption, sealed and
+  gift-wrapped), so relays see only that someone sent the key something. Child sexual abuse and intimate-image reports
+  are never published as public events; other reasons are also published as before. The inbox tool opens reports
+  with the key, ignores anything that isn't a well-formed report addressed to it, and keeps each as a ticket due 48
+  hours after it arrived, in a file readable only by its owner. Its printed summary leaves out the reported text.
+- Signed blocklist (`src/lawful.ts`, `gateway/audit-file.ts`, `tools/sign-list.ts`). The gateway applies a list only
+  from an issuer whose Nostr and ML-DSA-65 keys are pinned in its settings, with both signatures valid, for the
+  expected list id, unexpired, and not older than the one in force (a different list under the same version is
+  refused too). A refused list or a failed fetch keeps the last good list in force and is logged and audited. With
+  none in force, the gateway refuses what the list governs with a 503 and logs it, unless set to serve. The audit log
+  is append-only and hash-chained, records list versions and entry ids, never content, addresses or request details,
+  and the gateway won't start on a broken chain. Signing keys are read at run time from a file or an environment
+  variable; keygen never overwrites a key file and creates it readable only by its owner.
+
+Not covered:
+
+- Images, audio and video are still not scanned, and nothing is matched against hashes of known abuse material. The
+  text filters match known abuse terms only.
+- Report encryption is NIP-44 (secp256k1 ECDH), which is not post-quantum: reports recorded from relays today could be
+  read by a future quantum computer.
+- A report's 48-hour clock starts no later than when the inbox first sees it, so the operator must pull at least
+  daily. There is no CSAM procedure beyond the ticket: reporting to the CyberTipline and preserving material are manual.
+- A hash chain can't show records cut from its end; keep a copy of the latest record id elsewhere. On edge platforms
+  the audit log lives in memory only, so the version floor resets on a cold start to the bundled list's.
+- An attacker who controls the list URL can't forge a list or roll back the one in force, but can withhold newer ones,
+  and after a cold start on an edge platform can serve any unexpired version not older than the bundled one. A list
+  that expires in a running gateway stays in force (logged), since it only ever blocks; a gateway that starts after
+  expiry refuses it.
+- Event entries name one event id. Shows and episodes are replaceable, so a creator who republishes one gets a new id
+  that the entry doesn't cover; an account entry does. Ad reads stitched into downloads are not covered by event
+  entries.
+- The app doesn't read the blocklist; it governs the gateway only.
+
 ## Direction for later work
 
 Prefer small, independently testable Rust modules with narrow interfaces over a

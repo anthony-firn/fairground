@@ -169,6 +169,25 @@ and Controversial sorting, and collapsible branches.
   the device. That keeps the start feeling like their own community rather than the whole world at once. Languages
   can be added or removed in settings, or the filter turned off.
 
+The filters read text only (posts, titles, image descriptions, hashtags) and match known abuse terms. Images, audio
+and video are not scanned, and nothing is matched against hashes of known abuse material.
+
+**Private reports and a signed blocklist, both off by default.** Today a report is a public Nostr event (NIP-56) that
+nothing in Fairground reads, and the gateway's `blocked` list changes only with a redeploy. Two features change that
+once the operator switches them on (see Operations):
+
+- **Private reports** (`src/reports.ts`). The app sends every report to the moderators' key as an end-to-end encrypted
+  private message, adds child sexual abuse and intimate images shared without consent as reasons, and never publishes
+  those two; other reasons are also published as before. Conversations can be reported too, with the account's last
+  five messages; posts and listings already could be. `tools/report-inbox.ts` turns each report into a ticket due 48
+  hours after it arrived.
+- **A signed blocklist for the gateway** (`src/lawful.ts`). Accounts and single shows or episodes come down without a
+  redeploy, from a list signed with the project's hybrid Schnorr + ML-DSA-65 signature (`tools/sign-list.ts`). The
+  gateway trusts only issuers it names, refuses a list that is expired, older than the one in force, or for another
+  purpose, keeps the last good list when a fetch fails, and keeps an append-only, hash-chained audit log of the
+  versions it applied and the entries it acted on (never content or who asked). The list format is meant to be shared
+  with later tools; the app doesn't read it yet.
+
 **The commons loop.** After money changes hands (a creator's payout, an advertiser's payment, a seller's paid order,
 a month of fan support) the person is offered an optional donation, never pre-selected, and anyone can give from You
 or About at any time. Development donations go to the project's public USDC account on Algorand, which the app offers
@@ -185,6 +204,10 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
 
 ## Limits
 
+- **Moderation is basic.** Filters match known abuse terms in text, on the device. Images, audio and video are not
+  scanned and nothing is matched by hash. Private reports and the gateway's signed blocklist are off until the
+  operator configures them; the blocklist governs the gateway only, not what the app shows; and reports are encrypted
+  with Nostr's NIP-44, which is not post-quantum.
 - **"No hosting cost" applies to the project.** Relays and media hosts are run by others. Free relays may drop old
   events and video is expensive to store, so serious creators will want a paid relay or their own.
 - **Phones can't be relays.** Relays must accept connections around the clock, so running one means a server, a home
@@ -274,7 +297,7 @@ Node.js 22.18 or later. The protocol core runs as TypeScript with no build step;
 
 ```sh
 npm install
-npm test                  # protocol core: 155 unit tests
+npm test                  # protocol core: 277 unit tests
 npm run typecheck
 npm run app:dev           # the app on http://localhost:5173
 npm run app:build         # static build in app/dist
@@ -312,6 +335,25 @@ Store releases need signing keys and developer accounts, which aren't part of th
 - **Development fund:** `DEVELOPMENT_ADDRESS` in `src/defaults.ts` is Anthony Firn's built-in Fairground wallet.
   Its first ALGO deposit enables USDC through the normal wallet setup. Until it can receive USDC, donations go only
   to relays. The same Fairground account and backup restore access to this wallet.
+- **Private reports (off by default):** run `node tools/report-inbox.ts keygen <key-file>` once and keep the key file
+  as private as the reports it opens. Build the app with the printed `VITE_REPORT_INBOX=<key>` to switch reports on.
+  Reports go to the relays in the key's NIP-17 relay list (kind 10050) if it publishes one, else to the reporter's
+  relays. Run `node tools/report-inbox.ts pull <tickets.json> --key <key-file>` at least daily; it prints open
+  tickets, soonest due first, without the reported text. `close <tickets.json> <id>` marks one handled. The app shows
+  messages only from Fairground accounts, so replies from the key reach reporters only once it has a key binding.
+  Unset the variable and rebuild to switch reports back to public only.
+- **Gateway blocklist (off by default):** run `node tools/sign-list.ts keygen <key-file> > issuer.json` once; it
+  writes the secret key to `<key-file>` and prints the issuer (`pubkey`, `pqKey`) gateways should trust. Write the list as JSON (`id`, a `version` higher than the last, and
+  `entries`, each with `kind` `account` or `event`, `value`, `action` `block`, `reason` and `basis`), then
+  `node tools/sign-list.ts sign list.json --key <key-file> > signed.json` and
+  `node tools/sign-list.ts check signed.json issuer.json <id>`. Host `signed.json` and ship a copy with the gateway:
+  `createGateway({ ..., blocklist: { id, issuers: [issuer], url, bundled } })`, plus `audit: fileAuditLog(path)`
+  (`gateway/audit-file.ts`) on a server. A list lasts 30 days unless it says otherwise; sign a new version before
+  then. While a configured gateway has no good list (none could be fetched and the bundled one was refused), it
+  answers feeds, downloads and signed requests with 503 and logs it; `whenUnavailable: 'serve'` serves them instead,
+  still logging. A list that expires while in force stays in force, logged hourly, until a newer one loads, but a
+  gateway that starts after expiry refuses it, so keep the hosted and bundled copies current. `/health` reports the
+  version in force. Remove the option to switch it off.
 
 | Path | Contents |
 |---|---|
@@ -325,6 +367,8 @@ Store releases need signing keys and developer accounts, which aren't part of th
 | `src/comments.ts` | Threads (NIP-10 and NIP-22), votes (NIP-25), Reddit-style ranking |
 | `src/commerce.ts` | Listings (NIP-99), storefronts, orders, quotes, verified reviews, credentials, reports |
 | `src/safety.ts` | Illegal-content blocking, safe search, spam and bots, languages |
+| `src/reports.ts` | Private reports to the moderators' key, and 48-hour tickets (off by default) |
+| `src/lawful.ts` | Signed blocklists ("lawful connections"): format, checks, the list a gateway keeps in force, and its hash-chained audit log |
 | `src/network.ts` | Fairground membership: the key bindings that make an account part of the network |
 | `src/podcast.ts` | Shows, episodes, Apple categories and RSS feeds |
 | `src/ads.ts` | Campaigns, host-read placements, approvals and dynamic ad breaks |
@@ -344,7 +388,7 @@ Store releases need signing keys and developer accounts, which aren't part of th
 | `src/defaults.ts` | Default relays, index publisher, development address and gateway |
 | `app/` | The React app, its on-device model worker, and the Capacitor iOS and Android projects |
 | `gateway/` | The gateway as one bundled module for edge platforms |
-| `tools/` | Dev relay (with simple NIP-50 search), the CPI publisher, and in `tools/bootstrap-miner/` the operator-only miner and Nano settlement utility that seeded the development wallet (switched off; not run on visitors' devices) |
+| `tools/` | Dev relay (with simple NIP-50 search), the CPI publisher, the blocklist signer (`sign-list.ts`), the moderators' report inbox (`report-inbox.ts`), and in `tools/bootstrap-miner/` the operator-only miner and Nano settlement utility that seeded the development wallet (switched off; not run on visitors' devices) |
 | `e2e/` | End-to-end tests, their test fixtures and tiny generated test media, and the demo-video recorder (real posts only) |
 | `docs/protocol.md` | Event formats and verification rules |
 
