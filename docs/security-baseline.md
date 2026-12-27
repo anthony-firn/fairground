@@ -185,38 +185,59 @@ Known limits found in review and not fixed:
 
 Neither changes anything until the operator configures it (README, Operations).
 
-- Private reports (`src/reports.ts`, `app/src/lib/safety.ts`, `tools/report-inbox.ts`). With the app built with
-  `VITE_REPORT_INBOX`, every report goes to that key as a NIP-17 private message (NIP-44 encryption, sealed and
-  gift-wrapped), so relays see only that someone sent the key something. Child sexual abuse and intimate-image reports
-  are never published as public events; other reasons are also published as before. The inbox tool opens reports
-  with the key, ignores anything that isn't a well-formed report addressed to it, and keeps each as a ticket due 48
-  hours after it arrived, in a file readable only by its owner. Its printed summary leaves out the reported text.
+- Private reports (`src/reports.ts`, `app/src/lib/safety.ts`, `tools/report-inbox.ts`). With the app built with the
+  moderators' Nostr key, X-Wing key and relays (`VITE_REPORT_INBOX`, `VITE_REPORT_INBOX_KEM`, `VITE_REPORT_RELAYS`),
+  every report goes to that key as a NIP-17 rumor in a NIP-59 seal, inside a gift wrap whose NIP-44 v2 conversation
+  key is derived with HKDF-SHA256 from both the secp256k1 ECDH secret and an X-Wing (ML-KEM-768 + X25519) shared
+  secret, bound to the KEM ciphertext (`docs/protocol.md`, The post-quantum gift wrap). Relays can't read a report or
+  see who signed it. The app publishes it only to the pinned relays, on a connection of its own that never signs in,
+  and keeps no copy. Child sexual abuse and intimate-image reports are never published as public events; other
+  reasons are also published as before. The inbox tool refuses a wrap without the KEM ciphertext, ignores anything
+  that isn't a well-formed report addressed to it, keeps a report's time within the three days before it saw it,
+  flags reporters without a key binding, caps open tickets at 10 per reporter, and writes tickets through a new file
+  created exclusively with mode 0600, refusing symbolic links. Its printed summary leaves out the reported text and
+  control characters.
 - Signed blocklist (`src/lawful.ts`, `gateway/audit-file.ts`, `tools/sign-list.ts`). The gateway applies a list only
   from an issuer whose Nostr and ML-DSA-65 keys are pinned in its settings, with both signatures valid, for the
-  expected list id, unexpired, and not older than the one in force (a different list under the same version is
-  refused too). A refused list or a failed fetch keeps the last good list in force and is logged and audited. With
-  none in force, the gateway refuses what the list governs with a 503 and logs it, unless set to serve. The audit log
-  is append-only and hash-chained, records list versions and entry ids, never content, addresses or request details,
-  and the gateway won't start on a broken chain. Signing keys are read at run time from a file or an environment
-  variable; keygen never overwrites a key file and creates it readable only by its owner.
+  expected list id, unexpired, not older than the one in force (a different list under the same version is refused
+  too) and at most ten billion versions above it. After a restart the floor is the highest version the audit log
+  shows for an issuer still trusted. Lists are fetched over https only (http on the same machine, for tests), without
+  following redirects, with a 5-second timeout and a 10 MB cap; the URL's query never reaches the logs. A refused
+  list or a failed fetch keeps the last good list in force and is logged and audited. With none in force, the gateway
+  refuses what the list governs with a 503 and logs it, unless set to serve (fail closed is the default; `/health`
+  shows `blocklist: null` then). Entries for child sexual abuse and intimate images must be blinded (a salted SHA-256
+  of the id, with a random salt in the signed list), since a hosted list is public; the signing tool blinds them and
+  copies only known fields. Shows and episodes can be listed by author and identifier, so an edit stays down, and a
+  listed advertiser's reads aren't stitched in. The audit log is append-only and hash-chained, records list versions
+  and entry ids, never content, addresses or request details; the gateway won't start on a broken chain, except that
+  a last line cut short by a crash is logged and dropped. Signing keys are read at run time from a file or an
+  environment variable; keygen never overwrites a key file and creates it readable only by its owner.
 
 Not covered:
 
 - Images, audio and video are still not scanned, and nothing is matched against hashes of known abuse material. The
   text filters match known abuse terms only.
-- Report encryption is NIP-44 (secp256k1 ECDH), which is not post-quantum: reports recorded from relays today could be
-  read by a future quantum computer.
-- A report's 48-hour clock starts no later than when the inbox first sees it, so the operator must pull at least
-  daily. There is no CSAM procedure beyond the ticket: reporting to the CyberTipline and preserving material are manual.
-- A hash chain can't show records cut from its end; keep a copy of the latest record id elsewhere. On edge platforms
-  the audit log lives in memory only, so the version floor resets on a cold start to the bundled list's.
-- An attacker who controls the list URL can't forge a list or roll back the one in force, but can withhold newer ones,
-  and after a cold start on an edge platform can serve any unexpired version not older than the bundled one. A list
-  that expires in a running gateway stays in force (logged), since it only ever blocks; a gateway that starts after
-  expiry refuses it.
-- Event entries name one event id. Shows and episodes are replaceable, so a creator who republishes one gets a new id
-  that the entry doesn't cover; an account entry does. Ad reads stitched into downloads are not covered by event
-  entries.
+- Relays can't read a report or see who signed it, but the relay that takes one sees the connection it came on: the
+  reporter's IP address, and the account, had that connection signed in (the app's doesn't). A relay, or anyone
+  watching the network, can tie a report's arrival to an IP address and a time. Reporters who need more should use a
+  VPN or Tor.
+- A report's seal is signed with Schnorr only: who sent it is protected by post-quantum encryption, but a future
+  quantum computer could forge a seal. Reports are plain-text tickets on the moderators' machine.
+- Anyone can send reports; keys and key bindings cost nothing, so the per-reporter cap and the member flag sort and
+  slow floods but don't stop many keys. A report's 48-hour clock starts no later than when the inbox first sees it, so
+  the operator must pull at least daily. There is no CSAM procedure beyond the ticket: reporting to the CyberTipline
+  and preserving material are manual.
+- The audit log's hash chain has no key: it catches damage and edits to part of the file, but whoever can write the
+  file can rebuild a chain that checks out, and a chain can't show records cut from its end. Keep the file writable
+  only by the gateway and a copy of the latest record id elsewhere. Without an audit log (edge platforms have no
+  files), a restart forgets the version floor, so whoever controls the list URL can serve any unexpired older version
+  then: keep lists short-lived.
+- An attacker who controls the list URL can't forge a list or roll back the one in force, but can withhold newer ones.
+  A list that expires in a running gateway stays in force (logged), since it only ever blocks; a gateway that starts
+  after expiry refuses it.
+- Blinding hides entries from someone reading the list, not from someone who already has a candidate id: they can
+  hash it and test. Trusting several issuers lets any one of them raise the shared version floor (by at most ten
+  billion a step) until it is no longer trusted.
 - The app doesn't read the blocklist; it governs the gateway only.
 
 ## Direction for later work

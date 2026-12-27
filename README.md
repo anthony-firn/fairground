@@ -177,16 +177,20 @@ nothing in Fairground reads, and the gateway's `blocked` list changes only with 
 once the operator switches them on (see Operations):
 
 - **Private reports** (`src/reports.ts`). The app sends every report to the moderators' key as an end-to-end encrypted
-  private message, adds child sexual abuse and intimate images shared without consent as reasons, and never publishes
-  those two; other reasons are also published as before. Conversations can be reported too, with the account's last
-  five messages; posts and listings already could be. `tools/report-inbox.ts` turns each report into a ticket due 48
-  hours after it arrived.
+  private message whose outer layer is post-quantum (X-Wing: ML-KEM-768 with X25519), adds child sexual abuse and
+  intimate images shared without consent as reasons, and never publishes those two; other reasons are also published
+  as before. Relays can't read a report or see who signed it, but the relay that takes it sees the connection it came
+  on (its IP address), so the app sends reports only to the moderators' own relays, on a connection that never signs
+  in. Conversations can be reported too, with the account's last five messages; posts and listings already could be.
+  `tools/report-inbox.ts` turns each report into a ticket due 48 hours after it was sent.
 - **A signed blocklist for the gateway** (`src/lawful.ts`). Accounts and single shows or episodes come down without a
   redeploy, from a list signed with the project's hybrid Schnorr + ML-DSA-65 signature (`tools/sign-list.ts`). The
   gateway trusts only issuers it names, refuses a list that is expired, older than the one in force, or for another
   purpose, keeps the last good list when a fetch fails, and keeps an append-only, hash-chained audit log of the
-  versions it applied and the entries it acted on (never content or who asked). The list format is meant to be shared
-  with later tools; the app doesn't read it yet.
+  versions it applied and the entries it acted on (never content or who asked). A hosted list is public, so entries
+  for child sexual abuse and intimate images are always blinded (a salted hash, never the account or event id), and
+  any other entry can be. Taken-down advertisers' reads aren't stitched in. The list format is meant to be shared with
+  later tools; the app doesn't read it yet.
 
 **The commons loop.** After money changes hands (a creator's payout, an advertiser's payment, a seller's paid order,
 a month of fan support) the person is offered an optional donation, never pre-selected, and anyone can give from You
@@ -206,8 +210,9 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
 
 - **Moderation is basic.** Filters match known abuse terms in text, on the device. Images, audio and video are not
   scanned and nothing is matched by hash. Private reports and the gateway's signed blocklist are off until the
-  operator configures them; the blocklist governs the gateway only, not what the app shows; and reports are encrypted
-  with Nostr's NIP-44, which is not post-quantum.
+  operator configures them; the blocklist governs the gateway only, not what the app shows. A report's seal is signed
+  with Schnorr only, so its encryption is post-quantum but the proof of who sent it is not; and the relay that takes a
+  report sees the IP address it came from.
 - **"No hosting cost" applies to the project.** Relays and media hosts are run by others. Free relays may drop old
   events and video is expensive to store, so serious creators will want a paid relay or their own.
 - **Phones can't be relays.** Relays must accept connections around the clock, so running one means a server, a home
@@ -297,7 +302,7 @@ Node.js 22.18 or later. The protocol core runs as TypeScript with no build step;
 
 ```sh
 npm install
-npm test                  # protocol core: 277 unit tests
+npm test                  # protocol core: 288 unit tests
 npm run typecheck
 npm run app:dev           # the app on http://localhost:5173
 npm run app:build         # static build in app/dist
@@ -335,25 +340,37 @@ Store releases need signing keys and developer accounts, which aren't part of th
 - **Development fund:** `DEVELOPMENT_ADDRESS` in `src/defaults.ts` is Anthony Firn's built-in Fairground wallet.
   Its first ALGO deposit enables USDC through the normal wallet setup. Until it can receive USDC, donations go only
   to relays. The same Fairground account and backup restore access to this wallet.
-- **Private reports (off by default):** run `node tools/report-inbox.ts keygen <key-file>` once and keep the key file
-  as private as the reports it opens. Build the app with the printed `VITE_REPORT_INBOX=<key>` to switch reports on.
-  Reports go to the relays in the key's NIP-17 relay list (kind 10050) if it publishes one, else to the reporter's
-  relays. Run `node tools/report-inbox.ts pull <tickets.json> --key <key-file>` at least daily; it prints open
-  tickets, soonest due first, without the reported text. `close <tickets.json> <id>` marks one handled. The app shows
-  messages only from Fairground accounts, so replies from the key reach reporters only once it has a key binding.
-  Unset the variable and rebuild to switch reports back to public only.
+- **Private reports (off by default):** run `node tools/report-inbox.ts keygen <key-file> --relay wss://...` once
+  (one or more relays that accept gift wraps without signing in) and keep the key file as private as the reports it
+  opens. Build the app with the three printed settings, `VITE_REPORT_INBOX`, `VITE_REPORT_INBOX_KEM` and
+  `VITE_REPORT_RELAYS`, to switch reports on; without all three they stay public only. Reports go to those relays
+  and nowhere else. Run `node tools/report-inbox.ts pull <tickets.json> --key <key-file>` at least daily; it prints
+  open tickets, members' first, then soonest due, without the reported text, and flags reporters with no Fairground
+  key binding. One reporter can have at most 10 open tickets; the rest wait. `close <tickets.json> <id>` marks one
+  handled. Other Nostr apps can't open the post-quantum wraps. The app shows messages only from Fairground accounts,
+  so replies from the key reach reporters only once it has a key binding. Unset the settings and rebuild to switch
+  reports back to public only.
 - **Gateway blocklist (off by default):** run `node tools/sign-list.ts keygen <key-file> > issuer.json` once; it
-  writes the secret key to `<key-file>` and prints the issuer (`pubkey`, `pqKey`) gateways should trust. Write the list as JSON (`id`, a `version` higher than the last, and
-  `entries`, each with `kind` `account` or `event`, `value`, `action` `block`, `reason` and `basis`), then
+  writes the secret key to `<key-file>` and prints the issuer (`pubkey`, `pqKey`) gateways should trust. Write the
+  list as JSON (`id`, a `version` higher than the last, and `entries`, each with `kind` `account`, `event` or
+  `coordinate`, `value`, `action` `block`, `reason` and `basis`), then
   `node tools/sign-list.ts sign list.json --key <key-file> > signed.json` and
-  `node tools/sign-list.ts check signed.json issuer.json <id>`. Host `signed.json` and ship a copy with the gateway:
-  `createGateway({ ..., blocklist: { id, issuers: [issuer], url, bundled } })`, plus `audit: fileAuditLog(path)`
-  (`gateway/audit-file.ts`) on a server. A list lasts 30 days unless it says otherwise; sign a new version before
-  then. While a configured gateway has no good list (none could be fetched and the bundled one was refused), it
-  answers feeds, downloads and signed requests with 503 and logs it; `whenUnavailable: 'serve'` serves them instead,
-  still logging. A list that expires while in force stays in force, logged hourly, until a newer one loads, but a
-  gateway that starts after expiry refuses it, so keep the hosted and bundled copies current. `/health` reports the
-  version in force. Remove the option to switch it off.
+  `node tools/sign-list.ts check signed.json issuer.json <id>`. **The hosted list is public.** The tool blinds every
+  `csam` and `ncii` entry (a salted SHA-256, new salt each signing; the gateway hashes the id it is asked for), and
+  any entry marked `"blind": true`, so `list.json` holds the values in clear and must stay as private as the key; it
+  copies only the known fields. Host `signed.json` over https (http only on the same machine; redirects are refused)
+  and ship a copy with the gateway: `createGateway({ ..., blocklist: { id, issuers: [issuer], url, bundled } })`,
+  plus `audit: fileAuditLog(path)` (`gateway/audit-file.ts`) on a server. Without an audit log a restart forgets the
+  highest version applied, so an older list that hasn't expired could be applied again: keep lists short-lived
+  (days, not the 30-day default). A list lasts 30 days unless it says otherwise; sign a new version before then.
+  **It fails closed by default:** while a configured gateway has no good list (none could be fetched and the bundled
+  one was refused), it answers feeds, downloads and signed requests with 503 and logs it; monitor `/health`, whose
+  `blocklist` field is the version in force, or `null` then. `whenUnavailable: 'serve'` serves them instead, still
+  logging. A list that expires while in force stays in force, logged hourly, until a newer one loads, but a gateway
+  that starts after expiry refuses it, so keep the hosted and bundled copies current. A version more than ten billion
+  above the last is refused. To reset the version floor (say, after signing a wrong version), stop the gateway, move
+  the audit file aside (keep it as the record) and start it again, or move to a new list id. Remove the option to
+  switch it off.
 
 | Path | Contents |
 |---|---|

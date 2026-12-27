@@ -590,8 +590,9 @@ other people's reports as one signal, but never alone, since reports can be weap
 
 ### Private reports
 
-A client built with the moderators' key also sends each report to that key as a private NIP-17 message (kind 14,
-sealed and gift-wrapped), with readable text in the content and the report in a `fairground` tag:
+A client built with the moderators' Nostr key, their X-Wing key and their relays also sends each report to that key
+as a private message: a NIP-17 rumor (kind 14), sealed as NIP-59 does, inside a gift wrap whose encryption is
+post-quantum (below). The rumor has readable text in the content and the report in a `fairground` tag:
 
 ```
 {"type": "fairground/report", "reason": <reason>, "target": {"pubkey": <hex>, "event"?: {"id": <hex>, "kind": <n>},
@@ -601,8 +602,40 @@ sealed and gift-wrapped), with readable text in the content and the report in a 
 `reason` is one of `csam`, `ncii`, `illegal`, `spam`, `impersonation`, `nudity`, `profanity`, `malware`, `other`.
 `csam` and `ncii` reports are never published as kind 1984 events. `messages` (at most 10, 5,000 characters each)
 carries the private messages reported, since they have no public copy. The inbox ignores a report whose rumor's `p` tag
-isn't its own key, and gives each report a ticket due 48 hours after the earlier of when it first saw it and the
-rumor's `created_at`.
+isn't its own key. It gives each report a ticket due 48 hours after the rumor's `created_at`, kept between three days
+before it first saw the report and that moment, flags reporters without a key binding (kind 3470), and keeps at most
+10 open tickets per reporter.
+
+The client publishes the wrap only to the relays it was built with, never to the reporter's own or any other relay,
+on a connection of its own that never signs in (NIP-42), and keeps no copy. Relays can't read a report or see who
+signed it, but the relay that takes one sees the connection it came on: its IP address, and the account, had that
+connection signed in.
+
+#### The post-quantum gift wrap
+
+The rumor and the seal are exactly NIP-59's: the seal is kind 13, signed by the reporter, its content the rumor
+encrypted with NIP-44 v2 under the ordinary conversation key between the reporter and the moderators' key, and dated
+up to two days early. Only the wrap's encryption changes. With `R` the moderators' Nostr public key (x-only, 32
+bytes), `K` their X-Wing public key (1,216 bytes) and `L` the 25 ASCII bytes `fairground/report-wrap/v1`:
+
+1. Make a one-time secp256k1 key `e` with x-only public key `E` (32 bytes).
+2. `(ct, ss) = X-Wing.Encapsulate(K)`: X-Wing (draft-connolly-cfrg-xwing-kem, ML-KEM-768 with X25519, as
+   `ml_kem768_x25519` in @noble/post-quantum 0.7.1); `ct` is 1,120 bytes and `ss` 32.
+3. `x` = the 32-byte x coordinate of the secp256k1 point `e * R`, as NIP-44 v2 computes its shared secret.
+4. `prk = HKDF-Extract(SHA-256, salt = L, ikm = x || ss)` (64 bytes of input).
+5. `key = HKDF-Expand(SHA-256, prk, info = L || SHA-256(ct) || E || R, 32)`; the info is 25 + 32 + 32 + 32 bytes.
+6. The wrap is kind 1059, signed by `e`, dated up to two days early, with tags `[["p", R], ["kem",
+   "ml-kem-768-x25519", base64(ct)]]` and content `NIP-44 v2 encrypt(JSON(seal), key)`: `key` is used as NIP-44's
+   conversation key, so the message keys, padding and MAC are NIP-44 v2's own.
+
+To open a wrap, the inbox checks the wrap's signature and that it has exactly one `kem` tag, naming
+`ml-kem-768-x25519`, whose ciphertext decodes to 1,120 bytes; computes `ss` by decapsulating it with its X-Wing secret
+key (a 32-byte seed) and `x` from its Nostr secret key and `E`; derives `key` as above and decrypts. A wrap without the
+`kem` tag, including a plain NIP-59 wrap, is refused: nothing opens on the classical key alone. Then the seal's checks
+are NIP-59's: kind 13, a valid signature, and the rumor's `pubkey` equal to the seal's. Recovering the seal, and so
+the reporter, takes both the secp256k1 secret and the X-Wing one, and X-Wing holds while either ML-KEM-768 or X25519
+does. The seal's signature is Schnorr only, so who sent a report is protected by post-quantum encryption but proven
+by a classical signature.
 
 ## Lawful-connections list (33481)
 
@@ -613,11 +646,21 @@ created_at: the list's issuedAt
 ```
 
 The list: `id`, `version` (a positive integer that only goes up), `issuedAt`, `expiresAt`, `issuer` (the signing
-Nostr key, hex), `scope` (`*` or ISO 3166 country codes), `entries` and `rules`. Each entry has `kind` (`account`,
-`event`, `sha256`, `pdq`, `host`, `address` with a `chain`, or `region`), `value`, `action` (`block`, `hide`,
+Nostr key, hex), `scope` (`*` or ISO 3166 country codes), optionally `salt` (64 hex characters, random for each
+list), `entries` and `rules`. Each entry has `kind` (`account`, `event`, `coordinate`, `sha256`, `pdq`, `host`,
+`address` with a `chain`, or `region`), `value`, optionally `blinded: true`, `action` (`block`, `hide`,
 `refusePayment`, `geoGate`), `reason` (`csam`, `ncii`, `sanctions`, `copyright`, `courtOrder`, `spam`), `basis` (the
-notice or law, never personal data), `addedAt` and optionally `appealRef`. Each rule has `jurisdiction`, `role`
+notice or law, never personal data), `addedAt` and optionally `appealRef`. A `coordinate` is
+`<kind>:<pubkey>:<identifier>`, an item its author can replace: a show's address (`33478:<pubkey>:<slug>`) or an
+episode's (`54:<pubkey>:<guid>`; episodes keep their guid across edits). Each rule has `jurisdiction`, `role`
 (`client`, `gateway`, `relay`, `node`, `payment`), `action` and `effectiveFrom`.
+
+A hosted list is public, so a list must never name child sexual abuse or intimate-image material in clear. Entries
+with reason `csam` or `ncii` must be blinded, or the list is malformed; any other entry may be. A blinded entry's
+`value` is the lowercase hex SHA-256 of the UTF-8 text `fairground/blind/v1`, the list's `salt`, the entry's `kind` and
+the value in clear, joined by newlines (`\n`), and the list must carry the `salt`. A consumer hashes the id it is
+asked about the same way and looks for that. This stops the list being read as a directory of material; anyone who
+already has a candidate id can still test it.
 
 A consumer applies a list only when all of these hold:
 
@@ -626,10 +669,14 @@ A consumer applies a list only when all of these hold:
 - The content is a well-formed list naming that issuer, with the event's `d` tag and `created_at`. Unknown kinds,
   actions and reasons make the list malformed.
 - The list has the id the consumer expects and hasn't expired.
-- Its version is higher than the one in force, or the same version with the same content (by SHA-256).
+- Its version is higher than the one in force, or the same version with the same content (by SHA-256), and at most
+  ten billion higher.
 
-Otherwise the consumer keeps the list in force. The same document is served as a static file. The gateway acts on
-`account` and `event` entries with `block` or `hide`; other consumers will use the rest.
+Otherwise the consumer keeps the list in force. After a restart the floor is the highest version its audit log shows
+applied by an issuer it still trusts; with no audit log there is no floor, so lists should be short-lived. The same
+document is served as a static file, fetched over https only, without following redirects. The gateway acts on
+`account`, `event` and `coordinate` entries with `block` or `hide`: a listed account's shows and its ads (as the
+advertiser) are refused, as are listed shows, episodes and placements. Other consumers will use the rest.
 
 ## Rails
 
