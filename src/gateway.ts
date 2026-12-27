@@ -17,10 +17,12 @@ import { currentEpisodes, parseShow, renderRss, showAddress, type Episode, type 
 import { verifyAuthHeader } from './httpauth.ts';
 import { membersFrom } from './network.ts';
 import { createRamp, sellOrderProblem, type RampOptions } from './ramp.ts';
+import type { ListSourceOptions } from './lawful.ts';
 
 // Loaded on first use: an edge function must start within a few tens of milliseconds, and most requests are feeds.
 const ads = () => import('./ads.ts');
 const pq = () => import('./pq.ts');
+const lawful = () => import('./lawful.ts');
 import { assess } from './safety.ts';
 
 export interface GatewayOptions {
@@ -38,6 +40,11 @@ export interface GatewayOptions {
   feedHeaders?: Record<string, string>;
   /** Accounts this gateway won't serve, e.g. after a takedown notice. */
   blocked?: string[];
+  /**
+   * A signed blocklist (lawful.ts) that adds to `blocked` and changes without a redeploy: its `account` entries work
+   * like `blocked`, and its `event` entries take down a show or an episode. Off unless set.
+   */
+  blocklist?: ListSourceOptions;
   /** Buying and selling through Meld (ramp.ts). Off unless approved routes and credentials are configured. */
   ramp?: RampOptions;
   /** Browser origins permitted to use wallet services; defaults to the app's origin. */
@@ -402,12 +409,35 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
   const ramp = opts.ramp && createRamp({ fetch: fetchImpl, ...opts.ramp });
   const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { ...cors, 'Cache-Control': 'no-store' } });
 
+  const listSource = opts.blocklist && lawful().then((m) => m.createListSource({ fetch: fetchImpl, now: clock, ...opts.blocklist! }));
+  /**
+   * Whether an account or event is taken down: in `blocked`, or listed to block or hide in the signed blocklist.
+   * Undefined when a blocklist is configured, none is in force, and the gateway is set to refuse then.
+   */
+  async function takedowns(): Promise<((kind: 'account' | 'event', value: string) => boolean) | undefined> {
+    const source = await listSource;
+    const current = await source?.ready();
+    if (source && !current) {
+      source.unavailable();
+      if (source.refusesWithoutList) return undefined;
+    }
+    return (kind, value) => {
+      if (kind === 'account' && opts.blocked?.includes(value)) return true;
+      const entry = current?.find(kind, value, ['block', 'hide']);
+      if (entry) source!.acted(entry);
+      return !!entry;
+    };
+  }
+  const BLOCKLIST_DOWN = "this gateway can't check its blocklist right now";
+
   /** The Fairground member who signed this request, or an error response. */
   async function member(req: Request, body = ''): Promise<string | Response> {
     const auth = verifyAuthHeader(req.headers.get('Authorization'), req.url, req.method, body);
     if ('error' in auth) return reply({ error: auth.error }, 401);
     if (!membersFrom(await q({ kinds: [KIND.pqBinding], authors: [auth.pubkey] })).has(auth.pubkey)) return reply({ error: 'not a Fairground account' }, 403);
-    if (opts.blocked?.includes(auth.pubkey)) return reply({ error: 'this account can’t use this gateway' }, 403);
+    const takenDown = await takedowns();
+    if (!takenDown) return reply({ error: BLOCKLIST_DOWN }, 503);
+    if (takenDown('account', auth.pubkey)) return reply({ error: 'this account can’t use this gateway' }, 403);
     return auth.pubkey;
   }
 
@@ -487,7 +517,8 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
         })) };
       }
       const relays = await health.relays;
-      return Response.json({ gateway: 'fairground', relays }, { status: relays.some((r) => r.ok) ? 200 : 503, headers: { ...cors, 'Cache-Control': 'no-store' } });
+      const blocklist = listSource && { blocklist: (await (await listSource).ready())?.list.version ?? null };
+      return Response.json({ gateway: 'fairground', relays, ...blocklist }, { status: relays.some((r) => r.ok) ? 200 : 503, headers: { ...cors, 'Cache-Control': 'no-store' } });
     }
     const route = /^\/podcast\/(npub1[02-9ac-hj-np-z]+)\/([A-Za-z0-9_-]{1,64})(?:\.xml|\/([^/]{1,200})\.(mp3|m4a|audio))$/.exec(path);
     if (!route) return notFound('page');
@@ -500,14 +531,17 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
       return notFound('show');
     }
     const slug = route[2];
-    if (opts.blocked?.includes(creator)) return notFound('show');
+    const takenDown = await takedowns();
+    if (!takenDown) return new Response(`${BLOCKLIST_DOWN}\n`, { status: 503, headers: { ...cors, 'Content-Type': 'text/plain', 'Retry-After': '60' } });
+    if (takenDown('account', creator)) return notFound('show');
     const data = await cached(creator, slug);
-    if (!data) return notFound('show');
+    if (!data || takenDown('event', data.show.event.id)) return notFound('show');
+    const episodes = data.episodes.filter((e) => !takenDown('event', e.event.id));
     const origin = `${url.protocol}//${url.host}`;
     const showPath = `${origin}${base}/podcast/${npubEncode(creator)}/${slug}`;
 
     if (!route[3]) {
-      const xml = renderRss(data.show, data.episodes, {
+      const xml = renderRss(data.show, episodes, {
         feedUrl: `${showPath}.xml`,
         enclosureUrl: (e) => `${showPath}/${encodeURIComponent(e.guid)}.${extensionOf(e.audio.type)}`,
         pageUrl: (e) => (e ? `${opts.appUrl}#/media/${e.event.id}` : `${opts.appUrl}#/show/${npubEncode(creator)}/${slug}`),
@@ -524,7 +558,7 @@ export function createGateway(opts: GatewayOptions): (req: Request, info?: Reque
     } catch {
       return notFound('episode');
     }
-    const episode = data.episodes.find((e) => e.guid === guid);
+    const episode = episodes.find((e) => e.guid === guid);
     if (!episode) return notFound('episode');
     const breaks = !data.placements.length ? [] : (await ads()).breaksFor(
       { creator, kind: 'audio', show: data.show.address, duration: episode.audio.duration, marks: episode.breaks ?? [] },

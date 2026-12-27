@@ -14,6 +14,7 @@ export * from './comments.ts';
 export * from './commerce.ts';
 export * from './geohash.ts';
 export * from './safety.ts';
+export * from './lawful.ts';
 export * from './media.ts';
 export * from './mp3.ts';
 export * from './podcast.ts';

@@ -25,6 +25,7 @@ export const KIND = {
   show: 33478,
   campaign: 33479,
   placement: 33480,
+  lawfulList: 33481,
   offer: 33470,
 } as const;
 
