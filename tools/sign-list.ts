@@ -11,10 +11,11 @@
  * optionally `scope` (default ["*"]), `rules` (default []), `issuedAt` (default now), `expiresAt` (default 30 days
  * after issue) and `blindAll`. Only these fields are copied into the signed list.
  *
- * A hosted list is public. Entries for child sexual abuse (`csam`) and intimate images (`ncii`) are always blinded:
- * the signed list carries a salted SHA-256 of the value, with a new random salt each time, never the value. Set
- * `blind: true` on an entry, or `blindAll: true` on the list, to blind others. So list.json, which holds the values in
- * clear, stays private like the key; only the signed output is published.
+ * Entries for child sexual abuse (`csam`) and intimate images (`ncii`) are always blinded: the signed list carries a
+ * salted SHA-256 of the value, with a new random salt each time, not the value in clear. Set `blind: true` on an
+ * entry, or `blindAll: true` on the list, to blind others. list.json holds the values in clear, so it stays private
+ * like the key. Blinding only stops casual reading: ids can be collected by crawling relays and hashed, so a signed
+ * list with csam or ncii entries must also be hosted privately until blinding uses a secret key.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

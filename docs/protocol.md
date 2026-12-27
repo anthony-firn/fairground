@@ -604,7 +604,7 @@ post-quantum (below). The rumor has readable text in the content and the report 
 carries the private messages reported, since they have no public copy. The inbox ignores a report whose rumor's `p` tag
 isn't its own key. It gives each report a ticket due 48 hours after the rumor's `created_at`, kept between three days
 before it first saw the report and that moment, flags reporters without a key binding (kind 3470), and keeps at most
-10 open tickets per reporter.
+10 open tickets per reporter; reports past that are currently dropped.
 
 The client publishes the wrap only to the relays it was built with, never to the reporter's own or any other relay,
 on a connection of its own that never signs in (NIP-42), and keeps no copy. Relays can't read a report or see who
@@ -655,12 +655,14 @@ notice or law, never personal data), `addedAt` and optionally `appealRef`. A `co
 episode's (`54:<pubkey>:<guid>`; episodes keep their guid across edits). Each rule has `jurisdiction`, `role`
 (`client`, `gateway`, `relay`, `node`, `payment`), `action` and `effectiveFrom`.
 
-A hosted list is public, so a list must never name child sexual abuse or intimate-image material in clear. Entries
-with reason `csam` or `ncii` must be blinded, or the list is malformed; any other entry may be. A blinded entry's
+A list must never name child sexual abuse or intimate-image material in clear. Entries with reason `csam` or `ncii`
+must be blinded, or the list is malformed; any other entry may be. A blinded entry's
 `value` is the lowercase hex SHA-256 of the UTF-8 text `fairground/blind/v1`, the list's `salt`, the entry's `kind` and
 the value in clear, joined by newlines (`\n`), and the list must carry the `salt`. A consumer hashes the id it is
-asked about the same way and looks for that. This stops the list being read as a directory of material; anyone who
-already has a candidate id can still test it.
+asked about the same way and looks for that. Blinding only stops casual reading. Event ids and public keys can be
+collected by crawling relays, so anyone who has the list can hash every candidate and recover every blinded entry,
+quickly. Until blinding uses a secret key, a list that carries `csam` or `ncii` entries must be hosted privately,
+readable only by the consumers that apply it.
 
 A consumer applies a list only when all of these hold:
 

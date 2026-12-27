@@ -3,9 +3,10 @@
  * gateway, the app and later tools can share.
  *
  * A list is the JSON content of an addressable event (kind 33481, `d` = the list's id) signed with the project's hybrid
- * Schnorr + ML-DSA-65 signature (pq.ts), so the same document works as a static file and as a relay event. A hosted list
- * is public: entries for child sexual abuse and intimate images are always blinded (a salted SHA-256 of the value), and
- * any other entry can be. A consumer trusts only the issuers it names, applies a list only when it is for the expected
+ * Schnorr + ML-DSA-65 signature (pq.ts), so the same document works as a static file and as a relay event. Entries for
+ * child sexual abuse and intimate images are always blinded (a salted SHA-256 of the value), and any other entry can
+ * be; since ids can be collected from relays and hashed, blinding only stops casual reading, and such lists must be
+ * hosted privately. A consumer trusts only the issuers it names, applies a list only when it is for the expected
  * id, unexpired and not older than the one in force, and keeps the last good list when a fetch fails or a list is
  * refused. It keeps an append-only, hash-chained audit log of the versions it applied and the entries it acted on:
  * never content, never who asked.
@@ -27,7 +28,7 @@ export type EntryAction = (typeof ENTRY_ACTIONS)[number];
 export type EntryReason = (typeof ENTRY_REASONS)[number];
 export type RuleRole = (typeof RULE_ROLES)[number];
 
-/** Reasons whose entries are always blinded, since a hosted list is public. */
+/** Reasons whose entries are always blinded. */
 export const BLINDED_REASONS: ReadonlySet<EntryReason> = new Set(['csam', 'ncii']);
 
 export interface ListEntry {

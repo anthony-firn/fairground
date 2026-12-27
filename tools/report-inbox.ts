@@ -181,7 +181,7 @@ async function command(args: string[], env: Record<string, string | undefined>, 
     const members = reportRelays(flagValues(rest, '--members-relay').join(','));
     const open = await pull(path, key, given.length ? given : key.relays, at, members.length ? members : DEFAULT_RELAYS);
     const full = [...new Set(open.map((t) => t.from))].filter((f) => open.filter((t) => t.from === f).length >= OPEN_PER_REPORTER);
-    const note = full.length ? [`${full.length} reporter(s) have ${OPEN_PER_REPORTER} open tickets; their further reports wait until some are closed`] : [];
+    const note = full.length ? [`${full.length} reporter(s) have ${OPEN_PER_REPORTER} open tickets; their further reports are dropped for now`] : [];
     return open.length ? [...open.map((t) => summary(t, at)), ...note].join('\n') : 'no open tickets';
   }
   if (name === 'close' && path && rest.length === 1 && rest[0].length >= 8) {

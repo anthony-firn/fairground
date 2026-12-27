@@ -206,8 +206,8 @@ Neither changes anything until the operator configures it (README, Operations).
   list or a failed fetch keeps the last good list in force and is logged and audited. With none in force, the gateway
   refuses what the list governs with a 503 and logs it, unless set to serve (fail closed is the default; `/health`
   shows `blocklist: null` then). Entries for child sexual abuse and intimate images must be blinded (a salted SHA-256
-  of the id, with a random salt in the signed list), since a hosted list is public; the signing tool blinds them and
-  copies only known fields. Shows and episodes can be listed by author and identifier, so an edit stays down, and a
+  of the id, with a random salt in the signed list); the signing tool blinds them and copies only known fields.
+  Blinding stops casual reading only (see below), so such lists must be hosted privately. Shows and episodes can be listed by author and identifier, so an edit stays down, and a
   listed advertiser's reads aren't stitched in. The audit log is append-only and hash-chained, records list versions
   and entry ids, never content, addresses or request details; the gateway won't start on a broken chain, except that
   a last line cut short by a crash is logged and dropped. Signing keys are read at run time from a file or an
@@ -235,8 +235,13 @@ Not covered:
 - An attacker who controls the list URL can't forge a list or roll back the one in force, but can withhold newer ones.
   A list that expires in a running gateway stays in force (logged), since it only ever blocks; a gateway that starts
   after expiry refuses it.
-- Blinding hides entries from someone reading the list, not from someone who already has a candidate id: they can
-  hash it and test. Trusting several issuers lets any one of them raise the shared version floor (by at most ten
+- Blinding is not protection. Event ids and public keys can be collected by crawling relays, so anyone who gets a
+  list can hash every candidate and recover every blinded entry (a review recovered one from 200,000 candidates in
+  0.6 seconds). It only stops someone reading the list casually. Until blinding uses a secret key, a list that
+  carries child sexual abuse or intimate-image entries must be hosted privately, readable only by the gateways.
+- Reports past the cap of 10 open tickets per reporter are currently dropped: the inbox tool looks back only three
+  days, so they are not picked up once tickets close.
+- Trusting several issuers lets any one of them raise the shared version floor (by at most ten
   billion a step) until it is no longer trusted.
 - The app doesn't read the blocklist; it governs the gateway only.
 

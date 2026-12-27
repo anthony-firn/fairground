@@ -161,7 +161,7 @@ export interface ReceivedReport {
 export const TICKET_HOURS = 48;
 /** How far before the inbox saw it a report may say it was sent: the three days a pull looks back. */
 export const REPORT_SKEW = 3 * 86_400;
-/** Open tickets one reporter can have; reports past that wait until some are closed. */
+/** Open tickets one reporter can have; reports past that are currently dropped. */
 export const OPEN_PER_REPORTER = 10;
 
 export interface Ticket {
@@ -184,8 +184,9 @@ export interface Ticket {
 
 /**
  * Adds a ticket, due `TICKET_HOURS` after arrival, for each report that has none yet, up to `OPEN_PER_REPORTER` open
- * tickets per reporter; the rest wait (a later pull adds them once some are closed). `members` are the reporters with a
- * Fairground key binding; when given, every new ticket says whether its reporter is one.
+ * tickets per reporter. The rest are skipped; the inbox tool looks back only three days, so today they are dropped.
+ * `members` are the reporters with a Fairground key binding; when given, every new ticket says whether its reporter is
+ * one.
  */
 export function addTickets(tickets: Ticket[], received: ReceivedReport[], seenAt: number, members?: ReadonlySet<string>): Ticket[] {
   const known = new Set(tickets.map((t) => t.id));

@@ -187,10 +187,12 @@ once the operator switches them on (see Operations):
   redeploy, from a list signed with the project's hybrid Schnorr + ML-DSA-65 signature (`tools/sign-list.ts`). The
   gateway trusts only issuers it names, refuses a list that is expired, older than the one in force, or for another
   purpose, keeps the last good list when a fetch fails, and keeps an append-only, hash-chained audit log of the
-  versions it applied and the entries it acted on (never content or who asked). A hosted list is public, so entries
-  for child sexual abuse and intimate images are always blinded (a salted hash, never the account or event id), and
-  any other entry can be. Taken-down advertisers' reads aren't stitched in. The list format is meant to be shared with
-  later tools; the app doesn't read it yet.
+  versions it applied and the entries it acted on (never content or who asked). Entries for child sexual abuse and
+  intimate images are always blinded (a salted hash, not the account or event id in clear), and any other entry can
+  be. Blinding only stops casual reading: event ids and public keys can be collected by crawling relays, so anyone
+  with the list can hash every candidate and recover every blinded entry in seconds. Until blinding uses a secret
+  key, a list that carries such entries must be hosted privately. Taken-down advertisers' reads aren't stitched in.
+  The list format is meant to be shared with later tools; the app doesn't read it yet.
 
 **The commons loop.** After money changes hands (a creator's payout, an advertiser's payment, a seller's paid order,
 a month of fan support) the person is offered an optional donation, never pre-selected, and anyone can give from You
@@ -346,7 +348,8 @@ Store releases need signing keys and developer accounts, which aren't part of th
   `VITE_REPORT_RELAYS`, to switch reports on; without all three they stay public only. Reports go to those relays
   and nowhere else. Run `node tools/report-inbox.ts pull <tickets.json> --key <key-file>` at least daily; it prints
   open tickets, members' first, then soonest due, without the reported text, and flags reporters with no Fairground
-  key binding. One reporter can have at most 10 open tickets; the rest wait. `close <tickets.json> <id>` marks one
+  key binding. One reporter can have at most 10 open tickets; reports past that are currently dropped (the tool only
+  looks back three days, so they are not picked up later). `close <tickets.json> <id>` marks one
   handled. Other Nostr apps can't open the post-quantum wraps. The app shows messages only from Fairground accounts,
   so replies from the key reach reporters only once it has a key binding. Unset the settings and rebuild to switch
   reports back to public only.
@@ -355,11 +358,15 @@ Store releases need signing keys and developer accounts, which aren't part of th
   list as JSON (`id`, a `version` higher than the last, and `entries`, each with `kind` `account`, `event` or
   `coordinate`, `value`, `action` `block`, `reason` and `basis`), then
   `node tools/sign-list.ts sign list.json --key <key-file> > signed.json` and
-  `node tools/sign-list.ts check signed.json issuer.json <id>`. **The hosted list is public.** The tool blinds every
-  `csam` and `ncii` entry (a salted SHA-256, new salt each signing; the gateway hashes the id it is asked for), and
-  any entry marked `"blind": true`, so `list.json` holds the values in clear and must stay as private as the key; it
-  copies only the known fields. Host `signed.json` over https (http only on the same machine; redirects are refused)
-  and ship a copy with the gateway: `createGateway({ ..., blocklist: { id, issuers: [issuer], url, bundled } })`,
+  `node tools/sign-list.ts check signed.json issuer.json <id>`. The tool blinds every `csam` and `ncii` entry (a
+  salted SHA-256, new salt each signing; the gateway hashes the id it is asked for), and any entry marked
+  `"blind": true`; `list.json` holds the values in clear and must stay as private as the key. It copies only the known
+  fields. **Blinding does not make a list safe to publish:** event ids and public keys can be collected by crawling
+  relays, so anyone who gets `signed.json` can recover every blinded entry by hashing candidates (a review recovered
+  one from 200,000 candidates in 0.6 seconds). Until blinding uses a secret key, a list with `csam` or `ncii` entries
+  must be hosted privately, readable only by the gateways: bundle it, or serve it from an https URL only they know (a
+  token in the query is kept out of the logs). Host `signed.json` over https (http only on the same machine; redirects are refused) and ship a copy with the
+  gateway: `createGateway({ ..., blocklist: { id, issuers: [issuer], url, bundled } })`,
   plus `audit: fileAuditLog(path)` (`gateway/audit-file.ts`) on a server. Without an audit log a restart forgets the
   highest version applied, so an older list that hasn't expired could be applied again: keep lists short-lived
   (days, not the 30-day default). A list lasts 30 days unless it says otherwise; sign a new version before then.
