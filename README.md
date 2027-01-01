@@ -259,8 +259,10 @@ the account's vault on relays: keys, settings, AI interests, subscriptions, payo
   themselves, at the cost of a fee. That's why reviews from strangers count for less. Drivers and food sellers are
   responsible for their own licences, insurance and permits; the app shows safety guidance and credentials, not
   guarantees.
-- **Private messages use NIP-17 (secp256k1), so they aren't post-quantum yet.** Swapping in a hybrid ML-KEM layer is a
-  planned change.
+- **Private messages are still sent with NIP-17 (secp256k1), which a quantum computer could open later.** A hybrid
+  version (X25519 and ML-KEM-1024, see Private messages in [the protocol](docs/protocol.md)) is built and tested,
+  and every app reads it, but sending it stays switched off until a release turns it on. Messages already sent stay
+  as they are.
 - **Moderation reads text, titles and hashtags, not images or audio.** An explicit image with an innocent caption can
   get past it. Keeping to Fairground accounts does most of the work against spam.
 - Fairground doesn't give legal or tax advice. Creators and advertisers remain responsible for their disclosures and

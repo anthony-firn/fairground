@@ -2,6 +2,10 @@
  * End-to-end test of comments, safety and the marketplace with two people in two browsers, against a local relay.
  *
  *   npm run app:build && node e2e/market.ts
+ *
+ * With post-quantum messages switched on (VITE_PQ_DMS=prefer npm run app:build, then VITE_PQ_DMS=prefer node
+ * e2e/market.ts) it also checks that the two people write to each other in version 2 and the shop, which has no
+ * message key, still gets version 1.
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -10,6 +14,7 @@ import { randomBytes } from '@noble/hashes/utils.js';
 import { chromium, type Page } from 'playwright';
 import { preview } from 'vite';
 import { KIND } from '../src/kinds.ts';
+import { DM_PREFIX } from '../src/pqdm.ts';
 import { encodeAddress } from '../src/rails/algorand.ts';
 import { inertMoney, startFixtureRelay } from './fixtures.ts';
 
@@ -114,6 +119,16 @@ try {
   await alice.page.getByText(/Marked accepted/).waitFor();
   await bob.page.goto(`${url}#/orders`);
   await bob.page.getByText('Accepted', { exact: true }).waitFor({ timeout: 15000 });
+
+  if (process.env.VITE_PQ_DMS === 'prefer') {
+    step('post-quantum messages: both people publish a message key and write to each other in version 2');
+    const keys = relay.events.filter((e) => e.kind === KIND.dmKey);
+    assert.ok([alice.pubkey, bob.pubkey].every((pk) => keys.some((e) => e.pubkey === pk)), 'message keys published');
+    const to = (pk: string) => relay.events.filter((e) => e.kind === 1059 && e.tags.some((t) => t[0] === 'p' && t[1] === pk));
+    assert.ok(to(bob.pubkey).length >= 2 && to(bob.pubkey).every((e) => e.content.startsWith(DM_PREFIX)), 'Bob gets only version 2');
+    assert.ok(to(alice.pubkey).some((e) => e.content.startsWith(DM_PREFIX)), 'Alice gets version 2 from Bob');
+    assert.ok(to(relay.shop).length && to(relay.shop).every((e) => !e.content.startsWith(DM_PREFIX)), 'the shop, with no key, gets version 1');
+  }
 
   assert.deepEqual(errors, [], 'no uncaught page errors');
   console.log('Market test passed');
