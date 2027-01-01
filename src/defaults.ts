@@ -1,4 +1,5 @@
 /** Project-wide defaults every client starts with. Readers can change relays and index publishers in settings. */
+import type { DmMode } from './pqdm.ts';
 import { DEFAULT_INDEX, type IndexPolicy } from './pricing.ts';
 
 /**
@@ -24,3 +25,10 @@ export const DEVELOPMENT_ADDRESS: string | undefined = 'WMQHGXHHWQVUN2VIZQJ5OO2G
  * stitched into downloads. Anyone can run one (gateway.ts); this is the one that serves new shows by default.
  */
 export const DEFAULT_GATEWAY = 'https://www.evolvetech.dev/fairground';
+
+/**
+ * How private messages are sent (pqdm.ts). `v1`, NIP-17 as before, until post-quantum messages are switched on on
+ * purpose: an app build with VITE_PQ_DMS=prefer (or require) publishes its message key and sends version 2 where it
+ * can. Every app reads both versions whatever this says.
+ */
+export const DEFAULT_DM_MODE: DmMode = 'v1';

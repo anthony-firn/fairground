@@ -19,6 +19,7 @@ export const KIND = {
   listing: 30402,
   supportPage: 13470,
   relayPayout: 13471,
+  dmKey: 13472,
   feedRecipe: 33475,
   mediaKit: 33476,
   store: 33477,

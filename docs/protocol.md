@@ -20,6 +20,7 @@ collide with the [NIP registry](https://github.com/nostr-protocol/nips#event-kin
 | 3478 | Survey answer | Throwaway key, one per answer |
 | 13470 | Support page (replaceable) | Creator (hybrid) |
 | 13471 | Relay payout (replaceable) | Relay operator (hybrid) |
+| 13472 | Private message key (replaceable) | Account (hybrid) |
 | 33475 | Feed recipe (addressable) | Recipe author |
 | 33476 | Media kit (addressable, `d` = `media-kit`) | Creator (hybrid) |
 | 30078 | Sign-in vault (NIP-78 app data, `d` = `fairground/vault`) | Key derived from username and password |
@@ -538,8 +539,8 @@ tags: [["d", <slug>], ["name", …], ["type", shop | restaurant | services], ["p
 
 ## Orders, quotes and updates
 
-These are private NIP-17 messages (kind 14, sealed and gift-wrapped). The readable text goes in the content, and the
-structured data in a `["fairground", <json>]` tag:
+These are private messages (kind 14, sealed and gift-wrapped, see Private messages). The readable text goes in the
+content, and the structured data in a `["fairground", <json>]` tag:
 
 - `fairground/order`: `orderId`, `nonce` (32 hex characters; older apps omit it), `lines` (`listing`, `title`,
   `quantity`, `unitPrice` in micro-dollars), `total` (which must equal the lines), `fulfillment`, `note`, `payTo`.
@@ -551,6 +552,74 @@ structured data in a `["fairground", <json>]` tag:
 `orderId = sha256("<buyer pubkey>:<nonce>")`, and the payment memo is `fairground:order:<orderId>`. The seller counts
 an order whose nonce gives its `orderId` for the message's sender as that number's order; copies of the number from
 anyone else count for nothing. A quote prices only orders from the person it was sent to.
+
+## Private messages
+
+Version 1 is [NIP-17](https://github.com/nostr-protocol/nips/blob/master/17.md). A kind-14 rumor is sealed (kind 13,
+NIP-44 from sender to recipient, signed by the sender) and gift-wrapped (kind 1059, NIP-44 from a one-time key to
+the recipient, `["p", <recipient>]`), once for the recipient and once for the sender. NIP-44 keys come from
+secp256k1, and gift wraps stay on public relays, so a copy kept today opens once a quantum computer can recover the
+recipient's secret key from their public key.
+
+Version 2 keeps the rumor and the seal and replaces the gift wrap's NIP-44 layer with a hybrid KEM, so opening a copy
+takes breaking both X25519 and ML-KEM-1024 ([FIPS 203](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf)).
+The construction is Evolve Health's key wrapping (the same ML-KEM-1024 library, libcrux, and the same combiner).
+
+### Message key (13472)
+
+```
+tags: [["alg", "x25519+ml-kem-1024"], ["x25519", <base64, 32 bytes>], ["ml-kem", <base64, 1,568 bytes>],
+       ["epoch", <0 to 31>], ["pq", "ml-dsa-65", <sig>]]
+```
+
+Signed hybrid with the account's ML-DSA key. A reader accepts it only if that ML-DSA signature verifies under the
+author's resolved key binding (no binding, or competing ones, means no message key), the ML-KEM key passes the
+FIPS 203 encapsulation key check and the X25519 key is not a low-order point. The highest epoch wins, then the newest.
+
+The keys for epoch `e` come from the account's post-quantum seed `s` (the 32 bytes in the backup code, never the
+Nostr key). The X25519 secret is `HKDF-SHA-256(s, salt = "fairground/dm/v2/keys", info = "x25519|e", 32)`, and the
+ML-KEM-1024 key pair is `KeyGen_internal(d, z)` with `d || z = HKDF-SHA-256(s, salt = "fairground/dm/v2/keys",
+info = "ml-kem-1024|e", 64)`. Every device with the backup code therefore holds every epoch's keys. The key id is the
+first 16 bytes of `SHA-256(lp("fairground/dm/v2/key-id") || lp(x25519 public) || lp(ml-kem public))`, where `lp` is
+a 4-byte big-endian length followed by the bytes.
+
+### Version 2 gift wrap
+
+A kind-1059 event from a one-time key with `["p", <recipient>]` and a `created_at` up to two days in the past, as in
+NIP-59. Its content is `fgdm:` followed by base64 of
+
+```
+0x02 || key id (16) || epk (32) || ctM (1,568) || nonce (24) || XChaCha20-Poly1305 output
+```
+
+where, for the recipient's keys `pkX`, `pkM` and their Nostr public key `R` (64 hex characters):
+
+```
+epk, ssX = X25519 ephemeral key and X25519(eph, pkX)          (an all-zero ssX is refused)
+ctM, ssM = ML-KEM-1024.Encaps(pkM)
+T   = SHA-256(lp(R) || lp(ctM) || lp(epk) || lp(pkM) || lp(pkX))
+K   = HKDF-SHA-256(IKM = ssM || ssX, salt = 32 zero bytes, info = "fairground/dm/v2/hybrid-box" || T, 32)
+out = XChaCha20-Poly1305(K, nonce, aad = "fairground/dm/v2/box|" || R || 0x02 || key id).encrypt(padded seal)
+```
+
+The padded seal is a 4-byte big-endian length, the seal's JSON, and zeros up to the smallest of 256, 512, and so on
+up to 64 KiB bytes that fits (beyond that, a multiple of 64 KiB). The
+seal is NIP-17's, with an ML-DSA-65 signature (Hybrid signatures) beside the Schnorr one. The reader refuses the
+message unless the wrap opens, the seal's Schnorr signature verifies, the rumor's author is the seal's signer, and the
+rumor names the reader in a `p` tag or the reader signed the seal (its own copy). If the sender's key binding
+resolves, the seal's ML-DSA signature must verify under it. If it does not resolve, only Schnorr vouches for the sender.
+
+The `fgdm:` mark is not base64, so a version 1 reader fails on it instead of misreading it.
+
+### Sending
+
+- `v1`, the default, sends version 1 only, as before version 2 existed, and publishes no message key.
+- `prefer` publishes this account's message key and sends version 2 to anyone with a valid message key, else version
+  1. Once a device has seen someone's key (kept with the account's settings), it sends them version 2 or nothing, and
+  it refuses a key of a lower epoch than one it has seen.
+- `require` sends version 2 or nothing.
+
+Every mode reads both versions. The sender's own copy goes to its own key in the same version.
 
 ## Review (3479)
 
