@@ -103,6 +103,31 @@
     "qr.d.mts": "cb2593982b0dd432d7d57409977c409a4be60c453f0b0d64f9e2cbc6b63d4c61",
     "qr.mjs": "26a2d2714f03b708041dc3b45012690c0ddfc7244dc3efc04d9308ba81951d7b"
    }
+  },
+  {
+   "name": "evolve-health argon2.wasm (ML-KEM-1024, libcrux-ml-kem 0.0.13)",
+   "version": "26b56239caa86ca3a344e45fb11ce111b1adbcc8",
+   "tier": "T3",
+   "path": "vendor/evolve-health-wasm",
+   "used_by": "src/mlkem.ts (ML-KEM-1024 for version 2 private messages, src/pqdm.ts). Only the eh_alloc, eh_free and eh_mlkem1024_* exports are called; the module's Argon2id is unused here.",
+   "upstream": "https://github.com/anthony-firn/evolve-health/blob/26b56239caa86ca3a344e45fb11ce111b1adbcc8/web/src/lib/argon2.wasm",
+   "upstream_commit": "26b56239caa86ca3a344e45fb11ce111b1adbcc8",
+   "upstream_files": {
+    "argon2.wasm": "web/src/lib/argon2.wasm"
+   },
+   "licence": "Apache-2.0 (Evolve Health crate, same author; libcrux-ml-kem and the other libcrux crates); MIT OR Apache-2.0, MIT and BSD-3-Clause for the other compiled crates, as listed in NOTICE in this folder",
+   "local_changes": "none to argon2.wasm. NOTICE is the part of Evolve Health's NOTICE (same commit, lines 4 to 103) that covers the module, with a three-line header.",
+   "local_files": {
+    "NOTICE": "local"
+   },
+   "provenance": "2026-12-31: argon2.wasm equals web/src/lib/argon2.wasm at the upstream commit (git blob 2720dc6ec46d5d5b1f05bd3a38e63599c7a876c8). It was also rebuilt byte for byte here from that commit's crates/argon2-wasm (vendored crates, --locked --offline, rustc 1.100.1, the path remapping of tools/build_wasm.sh): 248,378 bytes, the SHA-256 below. test/mlkem.test.ts runs 47 NIST ACVP ML-KEM-1024 cases against it (test/vectors/mlkem1024-acvp.json, every case compared with NIST's ACVP-Server files on the same day) and compares it with @noble/post-quantum.",
+   "reviewer": null,
+   "review_date": null,
+   "review_note": "not reviewed here: prebuilt WebAssembly, rebuilt from source but the Rust (libcrux-ml-kem 0.0.13 and the Evolve Health wrapper crate) was not read line by line in this repository",
+   "files_sha256": {
+    "NOTICE": "ed4476864ca09841f17ac203c0ce0c5f632a1f30159fde92f682244fee62448e",
+    "argon2.wasm": "5946e52b93d121bbf394cf1aca1dedc057a0ca60c5e95bdcaa672a537d24e4a2"
+   }
   }
  ]
 }
